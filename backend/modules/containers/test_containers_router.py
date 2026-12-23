@@ -1,12 +1,13 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pytest_mock import MockerFixture
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app import app
-from backend.const import TUGTAINER_HIDDEN_LABEL
+from backend.const import TUGTAINER_HIDDEN_LABEL, TUGTAINER_PROTECTED_LABEL
 from backend.core.agent_client import (
     AgentClient,
     AgentClientContainer,
@@ -155,14 +156,8 @@ async def test_patch_container_hooks_allowed_when_enabled(
 ):
     mocker.patch(f"{base_module}.Config.ALLOW_HOOKS", True)
 
-    # db_cont only needs a real .name — patch_container_data reads it directly
-    # to call client.container.inspect(db_cont.name). Everything else about
-    # the row is irrelevant here because from_sources itself is mocked below
-    # (same technique test_get_container already uses in this file) — do NOT
-    # pass name=... to Mock()'s constructor, that sets the mock's debug repr
-    # name instead of a `.name` attribute; set it by assignment instead.
+    # The row's content is irrelevant here: from_sources is mocked below.
     db_cont_mock = mocker.Mock(spec=ContainersModel)
-    db_cont_mock.name = "test-container"
     db_cont_mock.update_available = False
     db_cont_mock.remote_digests = None
     mocker.patch(
@@ -432,3 +427,81 @@ async def test_control_containers_hidden_not_found(mocker: MockerFixture):
     assert response.status_code == 404
     assert response.json()["detail"] == "Container not found"
     agent_client_mock.container.stop.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["host_missing", "host_disabled", "hidden"])
+async def test_patch_container_rejected_request_stores_nothing(
+    mocker: MockerFixture, case: str
+):
+    host = mocker.Mock(enabled=case != "host_disabled")
+    mocker.patch(
+        f"{base_module}.get_host",
+        mocker.AsyncMock(
+            return_value=host,
+            side_effect=HTTPException(404) if case == "host_missing" else None,
+        ),
+    )
+    agent_client_mock = mocker.Mock()
+    agent_client_mock.container.inspect = mocker.AsyncMock(
+        return_value=ContainerInspectResult(
+            id="h",
+            name="hidden",
+            config=ContainerConfig(labels={TUGTAINER_HIDDEN_LABEL: "true"}),
+        )
+    )
+    mocker.patch(
+        f"{base_module}.AgentClientManager.get_host_client",
+        return_value=agent_client_mock,
+    )
+    insert_mock = mocker.patch(
+        f"{base_module}.insert_or_update_container", mocker.AsyncMock()
+    )
+
+    response = client.patch("/containers/1/hidden", json={"check_enabled": True})
+
+    assert response.status_code == (409 if case == "host_disabled" else 404)
+    insert_mock.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("digests", "labels", "expected"),
+    [
+        (["web@sha256:old"], {}, 200),
+        ([], {}, 409),
+        (["web@sha256:old"], {TUGTAINER_PROTECTED_LABEL: "true"}, 403),
+        (["web@sha256:old"], {TUGTAINER_HIDDEN_LABEL: "true"}, 404),
+    ],
+)
+def test_rollback_container(
+    mocker: MockerFixture, digests: list[str], labels: dict[str, str], expected: int
+):
+    host = mocker.Mock(id=1, enabled=True)
+    mocker.patch(f"{base_module}.get_host", AsyncMock(return_value=host))
+    agent = mocker.Mock()
+    agent.container.inspect = AsyncMock(
+        return_value=ContainerInspectResult(
+            id="c", name="web", config=ContainerConfig(labels=labels)
+        )
+    )
+    mocker.patch(
+        f"{base_module}.AgentClientManager.get_host_client", return_value=agent
+    )
+    enqueue = mocker.patch(
+        f"{base_module}._enqueue_host_job", AsyncMock(return_value="job")
+    )
+    found = MagicMock()
+    found.scalar_one_or_none.return_value = ContainersModel(
+        host_id=1, name="web", previous_image_digests=digests
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.execute.return_value = found
+    app.dependency_overrides[get_async_session] = lambda: session
+
+    response = client.post("/containers/rollback/1/web")
+
+    assert response.status_code == expected
+    if expected == 200:
+        enqueue.assert_awaited_once_with(host, "rollback", ["web"])
+    else:
+        enqueue.assert_not_awaited()

@@ -1,16 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { TranslateLoader, TranslationObject } from '@ngx-translate/core';
-import {
-  catchError,
-  map,
-  Observable,
-  of,
-  shareReplay,
-  switchMap,
-  throwError,
-} from 'rxjs';
-import { defaultLang } from 'src/app/app.consts';
+import { catchError, map, Observable, of, shareReplay, switchMap } from 'rxjs';
 import { PublicApiService } from 'src/app/features/public/public-api.service';
 import { parse } from 'yaml';
 
@@ -26,19 +17,7 @@ export class SlickTranslationLoader implements TranslateLoader {
 
   getTranslation(lang: string): Observable<TranslationObject> {
     return this.version$.pipe(
-      switchMap((version) =>
-        this.loadYaml(`i18n/${lang}.yaml`, version).pipe(
-          catchError(() =>
-            this.loadYaml(`i18n/${lang.split('-')[0]}.yaml`, version),
-          ),
-          // Last resort: never leave the app without translation
-          catchError((err) =>
-            lang === defaultLang
-              ? throwError(() => err)
-              : this.loadYaml(`i18n/${defaultLang}.yaml`, version),
-          ),
-        ),
-      ),
+      switchMap((version) => this.loadYaml(`i18n/${lang}.yaml`, version)),
     );
   }
 

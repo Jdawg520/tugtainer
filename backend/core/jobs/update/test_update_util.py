@@ -2,6 +2,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.core.agent_client import AgentClient, AgentClientNetwork
 from backend.core.jobs.jobs_results import (
@@ -11,14 +13,19 @@ from backend.core.jobs.jobs_results import (
 from backend.core.jobs.update.update_util import (
     disconnect_all_networks,
     get_container_healthcheck_timeout,
+    is_update_held,
     update_containers_data_after_execution,
+    update_containers_data_after_rollback,
 )
 from backend.modules.containers.containers_model import ContainersModel
 from backend.modules.hosts.hosts_model import HostsModel
 from shared.runtime.runtime_models import (
     ContainerInspectResult,
+    ImageInspectResult,
 )
 from shared.schemas.network_schemas import NetworkDisconnectBodySchema
+
+update_util_module = "backend.core.jobs.update.update_util"
 
 
 def _container(
@@ -230,3 +237,59 @@ def test_get_container_healthcheck_timeout(
 def test_get_container_healthcheck_timeout_falls_back_when_no_container():
     host = HostsModel(container_hc_timeout=60)
     assert get_container_healthcheck_timeout(host, None) == 60
+
+
+@pytest.mark.asyncio
+async def test_rollback_holds_replaced_image_until_next_update(tmp_path, mocker):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'test.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(HostsModel.metadata.create_all)
+    session_maker = async_sessionmaker(engine, expire_on_commit=False)
+    mocker.patch(f"{update_util_module}.async_session_maker", session_maker)
+    async with session_maker() as session:
+        session.add(HostsModel(id=1, name="h", url="http://h", enabled=True))
+        for name in ("app", "other"):
+            session.add(
+                ContainersModel(
+                    host_id=1,
+                    name=name,
+                    update_available=False,
+                    remote_digests=["sha256:new"],
+                    previous_image_digests=["app@sha256:old"],
+                )
+            )
+        await session.commit()
+
+    async def read(name: str) -> ContainersModel:
+        async with session_maker() as session:
+            row = await session.scalar(
+                select(ContainersModel).where(ContainersModel.name == name)
+            )
+            assert row
+            return row
+
+    def result(name: str, outcome: ContainerJobOutcome) -> ContainerJobResult:
+        return ContainerJobResult(
+            container=ContainerInspectResult(id=name, name=name),
+            local_image=ImageInspectResult(repo_digests=["app@sha256:new"]),
+            remote_image=ImageInspectResult(repo_digests=["app@sha256:old"]),
+            result=outcome,
+        )
+
+    await update_containers_data_after_rollback(
+        1, [result("app", "rolled_back"), result("other", "failed")]
+    )
+
+    row = await read("app")
+    assert row.held_digests == ["app@sha256:new"]
+    assert row.local_digests == ["app@sha256:old"]
+    assert row.update_available is True
+    assert row.previous_image_digests is None
+    assert is_update_held(row)
+    failed = await read("other")
+    assert failed.held_digests is None
+    assert failed.previous_image_digests == ["app@sha256:old"]
+
+    await update_containers_data_after_execution(1, [result("app", "updated")])
+    assert (await read("app")).held_digests is None
+    await engine.dispose()

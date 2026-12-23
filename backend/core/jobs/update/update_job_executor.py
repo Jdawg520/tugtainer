@@ -38,9 +38,11 @@ from backend.core.jobs.update.update_previous_image import (
 from backend.core.jobs.update.update_util import (
     disconnect_all_networks,
     update_containers_data_after_execution,
+    update_containers_data_after_rollback,
 )
 from backend.enums.hook_name_enum import EHookName
 from backend.enums.job_status_enum import EJobStatus
+from backend.exception import TugAgentClientError
 from backend.modules.hosts.hosts_model import HostsModel
 from backend.modules.settings.settings_enum import ESettingKey
 from backend.modules.settings.settings_storage import SettingsStorage
@@ -62,6 +64,32 @@ from shared.schemas.image_schemas import (
 )
 
 logger: Final = logging.getLogger("execute_update_job")
+
+
+def _is_restarting(container: ContainerInspectResult) -> bool:
+    return bool(container.state and container.state.status == "restarting")
+
+
+async def _get_rollback_image(
+    client: AgentClient, item: UpdateJobPlanItem, spec: str
+) -> ImageInspectResult:
+    """Previous image from the host, or from the registry when it was pruned."""
+    if not item.image_spec or "@" in item.image_spec:
+        raise Exception(
+            f"{item.name} is pinned to a digest. Change its image reference instead"
+        )
+    try:
+        image = await client.image.inspect(
+            InspectImageRequestBodySchema(spec_or_id=spec)
+        )
+    except TugAgentClientError as e:
+        if e.status != 404:
+            raise
+        logger.info(f"Previous image of {item.name} is not on the host, pulling")
+        image = await client.image.pull(PullImageRequestBodySchema(image=spec))
+    if image.id and image.id == item.container.image:
+        raise Exception(f"{item.name} already runs the previous image")
+    return image
 
 
 async def execute_update_job(
@@ -94,7 +122,9 @@ async def execute_update_job(
         UpdateJobPlanItem(
             container=c,
             image_spec=get_container_image_spec(c),
-            was_running=is_running_container(c),
+            was_running=is_running_container(c)
+            # A crash loop is what a rollback is for, so start it afterwards
+            or (c.name in plan.rollback_images and _is_restarting(c)),
         )
         for c in containers
         if c.name in plan.to_update or c.name in plan.affected
@@ -190,13 +220,20 @@ async def execute_update_job(
                     raise Exception(
                         f"Cannot resolve image ID {item.image_spec} to a repository tag"
                     )
-                remote_image = await client.image.pull(
-                    PullImageRequestBodySchema(image=cast(str, item.image_spec))
-                )
-                item.remote_image = remote_image
+                if rollback_spec := plan.rollback_images.get(item.name):
+                    item.remote_image = await _get_rollback_image(
+                        client, item, rollback_spec
+                    )
+                else:
+                    item.remote_image = await client.image.pull(
+                        PullImageRequestBodySchema(image=cast(str, item.image_spec))
+                    )
             except Exception as e:
                 logger.exception(f"Failed to pull image for {item.name}: {e}")
                 _fail_selected(item, e)
+                if item.name in plan.rollback_images:
+                    # Nothing to return to, so leave the container running
+                    item.prepare_failed = True
 
             # Prepare config and reject it before any container is stopped.
             try:
@@ -394,17 +431,25 @@ async def execute_update_job(
             continue
         if item and item.was_running:
             hooks = hooks_map.get(name)
-            hook_errors = await run_hooks(client, name, hooks, EHookName.PRE_STOP)
-            if not hook_errors and name in plan.to_update:
-                hook_errors = await run_hooks(client, name, hooks, EHookName.PRE_UPDATE)
+            hook_errors: list[Exception] = []
+            # A crash-looping container that is rolled back cannot run a command
+            if is_running_container(item.container):
+                hook_errors = await run_hooks(client, name, hooks, EHookName.PRE_STOP)
+                if not hook_errors and name in plan.to_update:
+                    hook_errors = await run_hooks(
+                        client,
+                        name,
+                        hooks,
+                        EHookName.PRE_ROLLBACK
+                        if name in plan.rollback_images
+                        else EHookName.PRE_UPDATE,
+                    )
             if hook_errors:
                 item.errors.extend(hook_errors)
                 if name in plan.to_update and item.result is None:
                     item.result = "failed"
                     item.error = str(hook_errors[0])
-                logger.warning(
-                    f"Skipping stop of {name} due to pre_stop/pre_update hook failure"
-                )
+                logger.warning(f"Skipping stop of {name} due to a hook failure")
                 continue
             try:
                 logger.info(f"Stopping container {name}")
@@ -530,7 +575,9 @@ async def execute_update_job(
                             _fail_selected(item, e)
                     continue
 
-                logger.info(f"Starting update of {item.name}")
+                is_rollback = name in plan.rollback_images
+                action = "rollback" if is_rollback else "update"
+                logger.info(f"Starting {action} of {item.name}")
                 image_spec = cast(str, item.image_spec)
                 local_image = cast(ImageInspectResult, item.local_image)
                 remote_image = cast(ImageInspectResult, item.remote_image)
@@ -552,6 +599,16 @@ async def execute_update_job(
                         or diff_container_config_with_image(config, remote_image)
                     )
 
+                    if is_rollback:
+                        # The container keeps its image reference, so later
+                        # checks still follow the same tag.
+                        await client.image.tag(
+                            TagImageRequestBodySchema(
+                                spec_or_id=str(remote_image.id),
+                                tag=image_spec,
+                            )
+                        )
+
                     logger.info("Recreating container...")
                     await _create_retargeted(item, merged_config)
                     await _connect_secondary_networks(item)
@@ -559,7 +616,7 @@ async def execute_update_job(
                         logger.info(
                             "Container recreated. It wasn't running before update, consider as success and continue..."
                         )
-                        item.result = "updated"
+                        item.result = "rolled_back" if is_rollback else "updated"
                         continue
 
                     logger.info("Starting container...")
@@ -575,24 +632,31 @@ async def execute_update_job(
                     item.container = container
                     if healthy:
                         logger.info("Container is healthy!")
-                        item.result = "updated"
+                        item.result = "rolled_back" if is_rollback else "updated"
                         hook_errors = await run_hooks(
                             client,
                             item.name,
                             hooks_map.get(item.name),
-                            EHookName.POST_UPDATE,
+                            EHookName.POST_ROLLBACK
+                            if is_rollback
+                            else EHookName.POST_UPDATE,
                         )
                         item.errors.extend(hook_errors)
                         continue
 
                     logger.warning("Container is unhealthy, rolling back...")
-                    hook_errors = await run_hooks(
-                        client,
-                        item.name,
-                        hooks_map.get(item.name),
-                        EHookName.PRE_ROLLBACK,
-                    )
-                    item.errors.extend(hook_errors)
+                    if is_rollback:
+                        item.errors.append(
+                            Exception("The previous image did not become healthy")
+                        )
+                    else:
+                        hook_errors = await run_hooks(
+                            client,
+                            item.name,
+                            hooks_map.get(item.name),
+                            EHookName.PRE_ROLLBACK,
+                        )
+                        item.errors.extend(hook_errors)
                     await client.container.stop(item.name)
                     item.container = await client.container.inspect(item.name)
                     await disconnect_all_networks(client, item.container, True)
@@ -607,7 +671,7 @@ async def execute_update_job(
                         if await client.container.exists(item.name):
                             existing = await client.container.inspect(item.name)
                             item.container = existing
-                            if is_running_container(existing):
+                            if is_running_container(existing) and not is_rollback:
                                 hook_errors = await run_hooks(
                                     client,
                                     item.name,
@@ -625,7 +689,9 @@ async def execute_update_job(
                         logger.exception("Cleanup error")
                         item.errors.append(e)
 
-                # Rolling back
+                # Restoring the image the container had before this job. After a
+                # failed manual rollback that is the newer image, so rollback
+                # hooks do not run for it.
                 try:
                     logger.warning(
                         f"Tagging previous image of {item.name} with {item.image_spec}"
@@ -647,14 +713,18 @@ async def execute_update_job(
                     logger.warning("Starting container...")
                     await client.container.start(item.name)
                     item.container = await client.container.inspect(item.name)
-                    item.result = "rolled_back"
-                    hook_errors = await run_hooks(
-                        client,
-                        item.name,
-                        hooks_map.get(item.name),
-                        EHookName.POST_ROLLBACK,
-                    )
-                    item.errors.extend(hook_errors)
+                    if is_rollback:
+                        item.result = "failed"
+                        item.error = str(item.errors[0])
+                    else:
+                        item.result = "rolled_back"
+                        hook_errors = await run_hooks(
+                            client,
+                            item.name,
+                            hooks_map.get(item.name),
+                            EHookName.POST_ROLLBACK,
+                        )
+                        item.errors.extend(hook_errors)
 
                     logger.warning("Waiting for healthchecks...")
                     healthy, container = await wait_for_container_healthy(
@@ -726,6 +796,9 @@ async def execute_update_job(
         )
         _slot(item.name, slot_status, item_result)
 
-    await update_containers_data_after_execution(host.id, results)
+    if plan.rollback_images:
+        await update_containers_data_after_rollback(host.id, results)
+    else:
+        await update_containers_data_after_execution(host.id, results)
 
     return results

@@ -27,7 +27,7 @@ An image reference may include a registry port (`localhost:5000/app:tag`) or a d
 
 A failed registry lookup does not mark the container up to date. `result` stays empty and the stored availability is left as it was.
 
-When the digests differ, the app also resolves a version and a build time for the pending image. An up-to-date container makes no extra registry request. The version comes from `org.opencontainers.image.version`, then `org.label-schema.version`. It is a publisher hint, with the same limits as [previous image](#previous-image). The build time is the image `created` field. The container card shows both. Tables keep the "Update available" tag and put the version in its tooltip.
+When the digests differ, the app also resolves a version and a build time for the pending image. An up-to-date container makes no extra registry request. The version comes from `org.opencontainers.image.version`, then `org.label-schema.version`. It is a publisher hint, with the same limits as [previous image](#previous-image). The build time is the image `created` field. The container card shows both. The containers table lists the current and the available version, with a dash when the image declares none. The services table keeps the "Update available" tag and puts the version in its tooltip.
 
 `PULL_BEFORE_CHECK` is off by default. It pulls before the digest comparison, which matters for a registry proxy.
 
@@ -84,6 +84,18 @@ A successful update records the image the container was running before it. The v
 | `previous_image_version` | `org.opencontainers.image.version`, then `org.label-schema.version`. A publisher hint: it may come from a base image, be a branch name, or not exist as a tag. |
 
 A rollback or a failure does not record a previous image: the container is still on that image. If none of the three values can be read, the stored ones stay. The app does not search the registry for a tag that matches a digest. The card and [notification templates](NOTIFICATIONS.md) show the recorded values.
+
+### Manual rollback
+
+The container card offers a rollback when `previous_image_digests` holds a digest. A tag alone is not enough, because it may point at another image by now. The rollback runs as a host job and uses the update engine: the same preflight, dependents, namespace handling, and health wait. A protected container, a Swarm task, and a container whose image reference is a digest are refused.
+
+- The previous image is taken from the host, or pulled by its digest when it was pruned. If the registry no longer serves it, the job fails and the container keeps running.
+- The local tag is moved to that image, so the container keeps its image reference and later checks still follow the tag. Another container on the same tag gets that image when it is recreated without a pull.
+- If the previous image does not become healthy, the newer image is restored and the result is `failed`.
+- Only the image is restored. Volumes and databases stay as the newer version left them.
+- A stopped container can be rolled back and stays stopped. One in a restart loop is started.
+
+After a rollback the update shows as available again. `held_digests` stores the digests of the replaced image, and a scheduled update skips the container until the registry serves a different one. A manual update applies it at any time. The next update clears the hold. The recorded previous image is used up, so a second rollback needs another update first.
 
 ## Swarm
 

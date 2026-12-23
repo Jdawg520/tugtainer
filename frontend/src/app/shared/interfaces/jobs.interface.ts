@@ -10,7 +10,7 @@ export enum EJobStatus {
 }
 
 export type TJobKind =
-  'check' | 'update' | 'check_services' | 'update_services';
+  'check' | 'update' | 'rollback' | 'check_services' | 'update_services';
 
 export interface IJobBase {
   kind?: TJobKind | null;

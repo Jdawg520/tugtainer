@@ -70,13 +70,6 @@
   <span class="label">{{selectedThemeLabel()}}</span>
 </button>
 
-<button
-  class="menu-item"
-  (click)="langMenu.toggle($event)">
-  <i class="pi pi-language"></i>
-  <span class="label">{{selectedLangLabel()}}</span>
-</button>
-
 @if (!appStore.isAuthDisabled()) {
   <button
     class="menu-item"
@@ -90,13 +83,6 @@
 <p-menu
   #themeMenu
   [model]="themes()"
-  [popup]="true"
-  appendTo="body">
-</p-menu>
-
-<p-menu
-  #langMenu
-  [model]="languages()"
   [popup]="true"
   appendTo="body">
 </p-menu>

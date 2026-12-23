@@ -3,7 +3,10 @@ from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import pytest_asyncio
 from pytest_mock import MockerFixture
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.const import TUGTAINER_HIDDEN_LABEL
 from backend.core.jobs.health.check_health import (
@@ -12,7 +15,12 @@ from backend.core.jobs.health.check_health import (
     _send_health_notifications,
     check_all_containers_health,
 )
-from backend.modules.health.health_model import ContainerHealthState
+from backend.modules.containers.containers_model import ContainersModel
+from backend.modules.health.health_model import (
+    ContainerHealthHistory,
+    ContainerHealthState,
+)
+from backend.modules.hosts.hosts_model import HostsModel
 from backend.modules.settings.settings_enum import ESettingKey
 from backend.testing import patch_async_session
 
@@ -581,13 +589,19 @@ async def test_send_health_notifications(mocker: MockerFixture):
         )
     ]
 
-    await _send_health_notifications("main-server", batch)
+    # One delivered URL is enough, a retry would repeat the message there
+    send_notif.side_effect = [RuntimeError("unreachable"), None]
+    assert await _send_health_notifications("main-server", batch) is True
+    assert [call.args for call in send_notif.await_args_list] == [
+        ("Health Monitor Alert", "main-server: nginx=unhealthy")
+    ] * 2
+    assert [call.kwargs["urls"] for call in send_notif.await_args_list] == [
+        ["https://ntfy.sh/my_topic"],
+        ["https://discord.com/webhook"],
+    ]
 
-    send_notif.assert_awaited_once_with(
-        "Health Monitor Alert",
-        "main-server: nginx=unhealthy",
-        urls=["https://ntfy.sh/my_topic", "https://discord.com/webhook"],
-    )
+    send_notif.side_effect = RuntimeError("unreachable")
+    assert await _send_health_notifications("main-server", batch) is False
 
 
 @pytest.mark.asyncio
@@ -611,3 +625,141 @@ async def test_check_all_containers_health(mocker: MockerFixture):
     assert check_host_mock.call_count == 2
     check_host_mock.assert_any_call(1)
     check_host_mock.assert_any_call(2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("restart_error", "wait_error", "expect_restarted"),
+    [
+        (RuntimeError("restart failed"), None, False),
+        (None, RuntimeError("inspect failed"), True),
+    ],
+)
+async def test_do_check_host_health_failed_restart_uses_an_attempt(
+    mocker: MockerFixture,
+    restart_error: Exception | None,
+    wait_error: Exception | None,
+    expect_restarted: bool,
+):
+    host = SimpleNamespace(id=1, name="host1", enabled=True, container_hc_timeout=60)
+    db_container = SimpleNamespace(id=1, name="app", healthcheck_timeout=30)
+    state = ContainerHealthState(
+        host_id=1,
+        container_id=1,
+        consecutive_failures=0,
+        restart_attempts=0,
+        is_notified=False,
+    )
+    session, _ = _host_health_session(mocker, host, [db_container], state)
+
+    client_manager_mock = mocker.patch(f"{base_module}.AgentClientManager")
+    host_client = MagicMock()
+    host_client.container.list = AsyncMock(
+        return_value=[
+            SimpleNamespace(
+                id="c1",
+                name="app",
+                state=SimpleNamespace(status="running", health=SimpleNamespace()),
+            )
+        ]
+    )
+    host_client.container.restart = AsyncMock(side_effect=restart_error)
+    client_manager_mock.get_host_client.return_value = host_client
+
+    mocker.patch(f"{base_module}.SettingsStorage.get", return_value="1")
+    mocker.patch(
+        f"{base_module}.get_container_health_status_str", return_value="unhealthy"
+    )
+    mocker.patch(
+        f"{base_module}.wait_for_container_healthy", AsyncMock(side_effect=wait_error)
+    )
+    mocker.patch(f"{base_module}._send_health_notifications", AsyncMock())
+
+    await _do_check_host_health(1)
+
+    assert state.restart_attempts == 1
+    history = session.add.call_args.args[0]
+    assert history.restarted is expect_restarted
+
+
+@pytest_asyncio.fixture
+async def monitored_app(tmp_path, mocker: MockerFixture):
+    """One container on a real database. Yields its mutable health and a reader."""
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'test.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(HostsModel.metadata.create_all)
+    session_maker = async_sessionmaker(engine, expire_on_commit=False)
+    mocker.patch(f"{base_module}.async_session_maker", session_maker)
+    async with session_maker() as session:
+        session.add(HostsModel(id=1, name="host1", url="http://h", enabled=True))
+        session.add(ContainersModel(id=1, host_id=1, name="app"))
+        await session.commit()
+
+    health = SimpleNamespace(status="unhealthy")
+    container = SimpleNamespace(
+        id="c1", name="app", state=SimpleNamespace(status="running", health=health)
+    )
+    agent = MagicMock()
+    agent.container.list = AsyncMock(return_value=[container])
+    agent.container.restart = AsyncMock()
+    mocker.patch(
+        f"{base_module}.AgentClientManager"
+    ).get_host_client.return_value = agent
+    mocker.patch(f"{base_module}.wait_for_container_healthy", AsyncMock())
+    mocker.patch(f"{base_module}.SettingsStorage.get", return_value=1)
+
+    async def read() -> tuple[bool | None, list[bool]]:
+        async with session_maker() as session:
+            state = await session.scalar(select(ContainerHealthState))
+            history = await session.scalars(
+                select(ContainerHealthHistory).order_by(ContainerHealthHistory.id)
+            )
+            return state.is_notified if state else None, [h.notified for h in history]
+
+    yield SimpleNamespace(health=health, agent=agent, read=read)
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_undelivered_notification_is_retried(
+    mocker: MockerFixture, monitored_app: SimpleNamespace
+):
+    send = mocker.patch(f"{base_module}._send_health_notifications", AsyncMock())
+
+    async def run(status: str, delivered: bool) -> list[str]:
+        """Statuses that the run tried to send"""
+        send.reset_mock()
+        send.return_value = delivered
+        monitored_app.health.status = status
+        await _do_check_host_health(1)
+        return [item["status"] for c in send.await_args_list for item in c.args[1]]
+
+    assert await run("unhealthy", delivered=False) == ["unhealthy"]
+    assert await monitored_app.read() == (False, [False])
+    assert await run("unhealthy", delivered=True) == ["unhealthy"]
+    assert await monitored_app.read() == (True, [False, True])
+    assert await run("unhealthy", delivered=True) == []
+
+    assert await run("healthy", delivered=False) == ["healthy"]
+    assert (await monitored_app.read())[0] is True
+    assert await run("healthy", delivered=True) == ["healthy"]
+    assert (await monitored_app.read())[0] is False
+    assert await run("healthy", delivered=True) == []
+
+
+@pytest.mark.asyncio
+async def test_monitor_skips_host_during_update(
+    mocker: MockerFixture, monitored_app: SimpleNamespace
+):
+    mocker.patch(f"{base_module}._send_health_notifications", AsyncMock())
+    updating = mocker.patch(
+        f"{base_module}.host_job_coordinator.is_updating", return_value=True
+    )
+
+    await _do_check_host_health(1)
+    monitored_app.agent.container.restart.assert_not_awaited()
+    assert await monitored_app.read() == (None, [])
+
+    updating.return_value = False
+    await _do_check_host_health(1)
+    monitored_app.agent.container.restart.assert_awaited_once_with("c1")

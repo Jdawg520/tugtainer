@@ -1,4 +1,5 @@
 from ipaddress import ip_network
+from typing import Final
 from urllib.parse import urlsplit
 
 TUGTAINER_DEPENDS_ON_LABEL = "dev.quenary.tugtainer.depends_on"
@@ -13,6 +14,9 @@ LOCAL_AGENT_ENDPOINT = urlsplit(LOCAL_AGENT_URL).netloc
 DATA_DIR = "/tugtainer"
 SELF_UPDATE_DIR = f"{DATA_DIR}/self_update"
 SETUP_CODE_TTL_MIN = 5
+# Failed password logins from one address before it is locked out
+LOGIN_MAX_FAILURES: Final = 5
+LOGIN_LOCKOUT_SEC: Final = 60
 DEFAULT_NOTIFICATION_TEMPLATE = """\
 {% set groups = {
   "updated": "Updated",

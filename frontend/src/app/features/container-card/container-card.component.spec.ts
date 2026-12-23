@@ -116,6 +116,45 @@ describe('ContainerCardComponent', () => {
     });
   });
 
+  describe('rollback', () => {
+    const digests = ['nginx@sha256:abc'];
+
+    it.each<[string, Partial<IContainerEntity>, boolean]>([
+      ['a recorded digest', { previous_image_digests: digests }, true],
+      ['only a tag', { previous_image_tags: ['nginx:1'] }, false],
+      [
+        'a protected container',
+        { previous_image_digests: digests, protected: true },
+        false,
+      ],
+      [
+        'a Swarm task',
+        { previous_image_digests: digests, swarm_service: 'web' },
+        false,
+      ],
+    ])('is offered correctly for %s', (_name, item, expected) => {
+      selectContainer(item);
+
+      expect(component['canRollback']()).toBe(expected);
+    });
+
+    it('runs only after the confirmation', () => {
+      selectContainer({ name: 'web', previous_image_digests: digests });
+      const rollbackSpy = vi
+        .spyOn(containersStore, 'rollbackContainer')
+        .mockReturnValue(undefined);
+      const confirmSpy = vi
+        .spyOn(component['confirmationService'], 'confirm')
+        .mockReturnThis();
+
+      component['onRollback'](new Event('click'));
+      expect(rollbackSpy).not.toHaveBeenCalled();
+
+      confirmSpy.mock.calls[0][0].accept();
+      expect(rollbackSpy).toHaveBeenCalledWith({ containerName: 'web' });
+    });
+  });
+
   describe('hasComputedFields', () => {
     it('is shown when a check timestamp is set', () => {
       selectContainer({ checked_at: '2024-05-01T00:00:00' });

@@ -1,7 +1,5 @@
 import {
   ApplicationConfig,
-  LOCALE_ID,
-  provideAppInitializer,
   provideBrowserGlobalErrorListeners,
   provideZonelessChangeDetection,
 } from '@angular/core';
@@ -13,17 +11,11 @@ import {
   provideTranslateLoader,
   provideTranslateService,
 } from '@ngx-translate/core';
-import { localeInitializer } from './core/initializers/locale-initializer';
 import { provideOptimus } from '@openng/optimus-ui/config';
 import Aura from '@openng/optimus-ui-themes/aura';
 import { MessageService } from '@openng/optimus-ui/api';
 import { definePreset } from '@openng/optimus-ui-themes';
 import { SlickTranslationLoader } from './core/services/slick-translation-loader.service';
-import {
-  getStoredLang,
-  resolveLocale,
-  resolveTranslationLang,
-} from './core/services/locale.service';
 import { DialogService } from '@openng/optimus-ui/dynamicdialog';
 import { defaultLang } from './app.consts';
 
@@ -54,12 +46,8 @@ export const appConfig: ApplicationConfig = {
     provideTranslateService({
       loader: provideTranslateLoader(SlickTranslationLoader),
       fallbackLang: defaultLang,
-      lang: resolveTranslationLang(resolveLocale(getStoredLang())),
+      lang: defaultLang,
     }),
-    {
-      provide: LOCALE_ID,
-      useFactory: () => resolveLocale(getStoredLang()),
-    },
     provideOptimus({
       theme: {
         preset: themePreset,
@@ -70,6 +58,5 @@ export const appConfig: ApplicationConfig = {
     }),
     MessageService,
     DialogService,
-    provideAppInitializer(() => localeInitializer()),
   ],
 };

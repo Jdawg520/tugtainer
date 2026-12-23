@@ -117,6 +117,7 @@ export class JobsProgressDialogComponent {
 
   protected readonly kindKey: Record<TJobKind, string> = {
     update: 'ACTIONS.JOB_UPDATE',
+    rollback: 'ACTIONS.JOB_ROLLBACK',
     check: 'ACTIONS.JOB_CHECK',
     update_services: 'ACTIONS.JOB_UPDATE_SERVICES',
     check_services: 'ACTIONS.JOB_CHECK_SERVICES',
@@ -124,6 +125,7 @@ export class JobsProgressDialogComponent {
 
   protected readonly kindSeverity: Record<TJobKind, TagSeverity> = {
     update: 'success',
+    rollback: 'warn',
     check: 'info',
     update_services: 'success',
     check_services: 'info',

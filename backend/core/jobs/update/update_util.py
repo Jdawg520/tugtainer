@@ -47,6 +47,7 @@ async def update_containers_data_after_execution(
                     container.update_available = False
                     container.updated_at = _now
                     container.local_digests = item.remote_digests
+                    container.held_digests = None
                     # Keep the last stored identity when this update
                     # carried none, rather than dropping a usable pin.
                     if (
@@ -59,6 +60,51 @@ async def update_containers_data_after_execution(
                         container.previous_image_version = item.previous_image_version
 
         await session.commit()
+
+
+async def update_containers_data_after_rollback(
+    host_id: int,
+    items: list[ContainerJobResult],
+) -> None:
+    """
+    Record successful manual rollbacks. The replaced image is held back from
+    scheduled updates, and the used previous image is no longer offered.
+    """
+    replaced = {
+        str(item.container.name): (item.local_image, item.remote_image)
+        for item in items
+        if item.result == "rolled_back"
+    }
+    if not replaced:
+        return
+    async with async_session_maker() as session:
+        rows = await session.scalars(
+            select(ContainersModel).where(
+                ContainersModel.host_id == host_id,
+                ContainersModel.name.in_(replaced),
+            )
+        )
+        for row in rows:
+            bad_image, image = replaced[row.name]
+            row.held_digests = list((bad_image and bad_image.repo_digests) or [])
+            row.local_digests = list((image and image.repo_digests) or [])
+            # The tag still serves the newer image
+            row.update_available = True
+            row.updated_at = now()
+            row.previous_image_digests = None
+            row.previous_image_tags = None
+            row.previous_image_version = None
+        await session.commit()
+
+
+def is_update_held(container: ContainersModel) -> bool:
+    """Whether the available image is one that a rollback replaced."""
+    if container.held_digests is None:
+        return False
+    held = {digest.split("@")[-1] for digest in container.held_digests}
+    remote = {digest.split("@")[-1] for digest in container.remote_digests or []}
+    # Without both sides the images cannot be told apart, so keep waiting
+    return not held or not remote or bool(held & remote)
 
 
 async def disconnect_all_networks(

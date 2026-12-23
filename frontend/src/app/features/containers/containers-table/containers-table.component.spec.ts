@@ -1,11 +1,14 @@
-import { signal, WritableSignal } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { provideTranslateService } from '@ngx-translate/core';
 import { EContainerStatus } from '../containers.interface';
 import { ContainersStore, IContainerEntity } from '../containers.store';
 import { ESettingKey, ISetting } from '../../settings/settings.interface';
 import { SettingsStore } from '../../settings/settings.store';
 import { ContainersTableComponent } from './containers-table.component';
+import { ContainerActionsComponent } from '@shared/components/container-actions/container-actions.component';
+import { MultiContainerActionsComponent } from '@shared/components/multi-container-actions/multi-container-actions.component';
 
 const onlyAvailableStorageKey = 'tugtainer-containers-only-available';
 const statusesStorageKey = 'tugtainer-containers-statuses';
@@ -285,5 +288,54 @@ describe('ContainersTableComponent', () => {
         EContainerStatus.paused,
       ]);
     });
+  });
+});
+
+describe('ContainersTableComponent versions', () => {
+  const render = async (item: Partial<IContainerEntity>): Promise<string[]> => {
+    await TestBed.configureTestingModule({
+      imports: [ContainersTableComponent],
+      providers: [
+        provideRouter([]),
+        provideTranslateService(),
+        {
+          provide: ContainersStore,
+          useValue: {
+            entities: signal([container({ name: 'web', ...item })]),
+            loading: signal(false),
+            hostId: signal(1),
+            host: signal(null),
+            loadList: vi.fn(),
+          },
+        },
+        { provide: SettingsStore, useValue: { entityMap: signal({}) } },
+      ],
+    })
+      .overrideComponent(ContainersTableComponent, {
+        remove: {
+          imports: [ContainerActionsComponent, MultiContainerActionsComponent],
+        },
+        add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+      })
+      .compileComponents();
+    const fixture = TestBed.createComponent(ContainersTableComponent);
+    await fixture.whenStable();
+    const cells: NodeListOf<HTMLElement> =
+      fixture.nativeElement.querySelectorAll('td.version-col');
+    return Array.from(cells).map((cell) => cell.textContent.trim());
+  };
+
+  it('shows both versions of a pending update', async () => {
+    const versions = await render({
+      update_available: true,
+      current_version: '1.0.0',
+      available_version: '1.1.0',
+    });
+
+    expect(versions).toEqual(['1.0.0', '1.1.0']);
+  });
+
+  it('shows a dash for unknown versions', async () => {
+    expect(await render({ update_available: true })).toEqual(['—', '—']);
   });
 });

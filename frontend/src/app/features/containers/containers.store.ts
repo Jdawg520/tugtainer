@@ -27,7 +27,7 @@ import { rxMethod } from '@ngrx/signals/rxjs-interop';
 import { EMPTY, mergeMap, Observable, pipe, switchMap, tap } from 'rxjs';
 import { ContainersApiService } from './containers-api.service';
 import { ToastService } from 'src/app/core/services/toast.service';
-import { HostsStore } from '../hosts/hosts.store';
+import { hostJobLoading, HostsStore } from '../hosts/hosts.store';
 import { tapResponse } from '@ngrx/operators';
 import {
   containerJobSlot,
@@ -166,9 +166,7 @@ export const ContainersStore = signalStore(
                   ...item,
                   progress: containerJobSlot(jobState, item.name) ?? null,
                   loading: isContainerBusy(jobState, item.name)
-                    ? jobState?.current?.kind === 'update'
-                      ? 'update'
-                      : 'check'
+                    ? hostJobLoading(jobState?.current?.kind)
                     : null,
                 }));
                 patchState(
@@ -228,6 +226,9 @@ export const ContainersStore = signalStore(
     );
     const updateContainers = runNamesAction((hostId, names) =>
       containersApiService.updateHost(hostId, names),
+    );
+    const rollbackContainers = runNamesAction((hostId, [name]) =>
+      containersApiService.rollbackContainer(hostId, name),
     );
 
     const reloadEntity = rxMethod<{ containerName: string }>(
@@ -439,6 +440,11 @@ export const ContainersStore = signalStore(
       updateContainer: (args: { containerName: string }) =>
         updateContainers({ names: [args.containerName] }),
       /**
+       * Return specified container to its previous image
+       */
+      rollbackContainer: (args: { containerName: string }) =>
+        rollbackContainers({ names: [args.containerName] }),
+      /**
        * Patch specified container
        */
       patchContainer,
@@ -505,9 +511,7 @@ export const ContainersStore = signalStore(
               continue;
             }
             const loading: TContainerEntityLoading = busy
-              ? jobState?.current?.kind === 'update'
-                ? 'update'
-                : 'check'
+              ? hostJobLoading(jobState?.current?.kind)
               : entity.loading === 'check' || entity.loading === 'update'
                 ? null
                 : (entity.loading ?? null);

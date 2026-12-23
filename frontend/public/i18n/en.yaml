@@ -94,6 +94,7 @@ ACTIONS:
   UPDATE_ALL: Update all
   JOB_CHECK: Checking
   JOB_UPDATE: Updating
+  JOB_ROLLBACK: Rolling back
   JOB_CHECK_SERVICES: Checking services
   JOB_UPDATE_SERVICES: Updating services
   JOB_LOG: Journal
@@ -208,7 +209,12 @@ CONTAINERS:
   PREVIOUS_IMAGE: Previous image
   PREVIOUS_IMAGE_HINT: |-
     Image the container ran before its last update.
-    Pin it in your compose file to go back to that version.
+    Roll back restores it. Pin it in your compose file to stay on that version.
+  ROLLBACK: Roll back
+  ROLLBACK_CONFIRM: |-
+    Replace this container with its previous image?
+    Only the image is restored. Data the newer version changed stays changed,
+    and the older version may not be able to read it.
   PREVIOUS_IMAGE_VERSION: Previous image version
   PREVIOUS_IMAGE_VERSION_HINT: |-
     Version reported by the labels of the previous image.

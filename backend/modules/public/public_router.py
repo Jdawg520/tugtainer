@@ -22,6 +22,7 @@ from backend.modules.containers.containers_model import (
 from backend.modules.hosts.hosts_model import HostsModel
 from backend.modules.hosts.hosts_schemas import HostSummary
 from backend.modules.public.public_util import fetch_latest_release, get_host_summary
+from backend.modules.services.services_util import get_host_services
 from shared.schemas.container_schemas import (
     GetContainerListBodySchema,
 )
@@ -80,7 +81,7 @@ async def get_summary(
 
 @public_router.get(
     "/update_count",
-    description="Get total number of containers with available updates",
+    description="Get total number of containers and Swarm services with available updates",
     response_model=TotalUpdateCountResponseBodySchema,
 )
 async def get_update_count(
@@ -98,11 +99,17 @@ async def get_update_count(
     hosts = result.scalars().all()
 
     total_updates = 0
+    # Managers of one cluster report the same services
+    services: set[tuple[str | int, str]] = set()
     for host in hosts:
-        client = AgentClientManager.get_host_client(host)
-        containers = exclude_hidden_containers(
-            await client.container.list(GetContainerListBodySchema(all=True))
-        )
+        try:
+            client = AgentClientManager.get_host_client(host)
+            containers = exclude_hidden_containers(
+                await client.container.list(GetContainerListBodySchema(all=True))
+            )
+        except Exception:
+            logging.exception(f"Failed to get update count for host {host.id}")
+            continue
         db_result = await session.execute(
             select(ContainersModel).where(ContainersModel.host_id == host.id)
         )
@@ -114,6 +121,20 @@ async def get_update_count(
             if db_item and db_item.update_available:
                 total_updates += 1
 
+        if not host.is_swarm:
+            continue
+        try:
+            active = {s.name for s in await client.service.list()}
+        except Exception:
+            logging.exception(f"Failed to get service update count for host {host.id}")
+            continue
+        services |= {
+            (host.swarm_cluster_id or host.id, item.name)
+            for item in await get_host_services(session, host.id)
+            if item.update_available and item.name in active
+        }
+
+    total_updates += len(services)
     return TotalUpdateCountResponseBodySchema.model_validate(
         {"total_updates": total_updates}
     )

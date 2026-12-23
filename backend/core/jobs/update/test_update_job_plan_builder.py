@@ -38,6 +38,9 @@ class DummyDB:
         delay_update_for=None,
         remote_digests_changed_at=None,
         healthcheck_timeout=None,
+        remote_digests=None,
+        held_digests=None,
+        previous_image_digests=None,
     ):
         self.name = name
         self.update_available = update_available
@@ -45,6 +48,9 @@ class DummyDB:
         self.delay_update_for = delay_update_for
         self.remote_digests_changed_at = remote_digests_changed_at
         self.healthcheck_timeout = healthcheck_timeout
+        self.remote_digests = remote_digests
+        self.held_digests = held_digests
+        self.previous_image_digests = previous_image_digests
 
 
 def _patch_common(mocker, db_list, deps, *, settings=None):
@@ -686,3 +692,61 @@ async def test_protected_and_hidden_namespace_dependents_stay_out(mocker):
     assert plan.affected == set()
     assert plan.namespace_recreate == set()
     assert plan.order == ["vpn"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("held", "remote", "manual", "expected"),
+    [
+        (["web@sha256:bad"], ["sha256:bad"], False, set()),
+        (["web@sha256:bad"], ["sha256:fixed"], False, {"web"}),
+        (["web@sha256:bad"], ["sha256:bad"], True, {"web"}),
+        # The rolled back image had no digest, so nothing can be told apart
+        ([], ["sha256:fixed"], False, set()),
+    ],
+)
+async def test_scheduled_update_skips_image_that_was_rolled_back(
+    mocker, held, remote, manual, expected
+):
+    web = DummyContainer("web")
+    _patch_common(
+        mocker, [DummyDB("web", held_digests=held, remote_digests=remote)], {}
+    )
+
+    plan = await build_update_job_plan(
+        cast(Any, SimpleNamespace(id=1, name="h", container_hc_timeout=60)),
+        cast(Any, [web]),
+        cast(Any, [web] if manual else []),
+    )
+
+    assert plan.to_update == expected
+
+
+@pytest.mark.asyncio
+async def test_rollback_plan_takes_only_containers_with_a_digest(mocker):
+    containers = [DummyContainer(name) for name in ("web", "tagged", "new", "fe")]
+    _patch_common(
+        mocker,
+        [
+            DummyDB("web", False, previous_image_digests=["web@sha256:old"]),
+            DummyDB("tagged", True, previous_image_digests=[]),
+            DummyDB("new", True),
+            DummyDB("fe", True, previous_image_digests=["fe@sha256:old"]),
+        ],
+        {"fe": {"web"}},
+        settings={ESettingKey.UPDATE_ONLY_RUNNING: True},
+    )
+    mocker.patch(
+        f"{base_module}.is_running_container", side_effect=lambda c: c.name != "web"
+    )
+
+    plan = await build_update_job_plan(
+        cast(Any, SimpleNamespace(id=1, name="h", container_hc_timeout=60)),
+        cast(Any, containers),
+        cast(Any, containers[:3]),
+        rollback=True,
+    )
+
+    assert plan.to_update == {"web"}
+    assert plan.rollback_images == {"web": "web@sha256:old"}
+    assert plan.affected == {"fe"}

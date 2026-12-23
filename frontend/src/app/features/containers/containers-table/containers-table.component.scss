@@ -27,7 +27,14 @@
 
   th.name-col,
   td.name-col {
-    width: 40%;
+    width: 25%;
     max-width: 35vw;
+  }
+
+  th.version-col,
+  td.version-col {
+    width: 10%;
+    min-width: 8rem;
+    overflow-wrap: anywhere;
   }
 }

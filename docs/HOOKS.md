@@ -14,4 +14,6 @@ Every command in a hook runs. Any error counts as a failure of that hook. Other 
 | `pre_rollback` | While the failed container is still running, before it is stopped for rollback | Recorded. Rollback continues |
 | `post_rollback` | After the previous container has been started | Recorded. Rollback is already done |
 
+A [manual rollback](CHECK_AND_UPDATE.md#manual-rollback) runs `pre_stop`, then `pre_rollback`, and `post_rollback` once the previous image is healthy. The update hooks do not run. Nothing has been replaced at that point, so a `pre_rollback` failure cancels the rollback. A container in a restart loop cannot run a command, so its `pre_stop` and `pre_rollback` are skipped.
+
 The form is hidden for a [protected](CUSTOM_LABELS.md) container, because the app never updates one.

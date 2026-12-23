@@ -18,8 +18,6 @@ import { AuthApiService } from 'src/app/features/auth/auth-api.service';
 import { HostsStore } from 'src/app/features/hosts/hosts.store';
 import { Badge } from '@openng/optimus-ui/badge';
 import { ProgressSpinner } from '@openng/optimus-ui/progressspinner';
-import { supportedLocales } from 'src/app/app.consts';
-import { localeLabels, TAppLang } from 'src/app/core/services/locale.service';
 
 @Component({
   selector: 'app-menu',
@@ -99,37 +97,6 @@ export class MenuComponent {
       return general?.['AUTO'];
     }
     return themes?.[theme];
-  });
-
-  protected readonly languages = computed(() => {
-    const general = this.generalTranslation();
-    return [
-      {
-        value: 'AUTO' as TAppLang,
-        label: general['AUTO'],
-        icon: 'pi pi-globe',
-        command: () => {
-          this.appStore.setLang('AUTO');
-        },
-      },
-      ...supportedLocales
-        .map((code) => ({
-          value: code,
-          label: localeLabels[code],
-          command: () => {
-            this.appStore.setLang(code);
-          },
-        }))
-        .sort((a, b) => a.value.localeCompare(b.value)),
-    ];
-  });
-  protected readonly selectedLangLabel = computed(() => {
-    const lang = this.appStore.lang();
-    const general = this.generalTranslation();
-    if (lang === 'AUTO') {
-      return general?.['AUTO'];
-    }
-    return localeLabels[lang];
   });
 
   protected openRepo(): void {

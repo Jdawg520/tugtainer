@@ -30,7 +30,7 @@ async def test_run_update_host_job_skips_hidden(mocker: MockerFixture):
 
     seen: dict[str, list[str]] = {}
 
-    async def fake_plan(_host, containers, manual_for):
+    async def fake_plan(_host, containers, manual_for, rollback=False):
         seen["containers"] = [c.name for c in containers]
         seen["manual"] = [c.name for c in manual_for]
         return SimpleNamespace()

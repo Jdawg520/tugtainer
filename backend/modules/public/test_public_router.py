@@ -267,3 +267,117 @@ async def test_health_missing_cron_job(mocker: MockerFixture):
     response = client.get("/public/health")
     assert response.status_code == 500
     assert f"Cron job '{ECronJob.CLEANUP_CONTAINERS}' not running" in response.text
+
+
+@pytest.mark.asyncio
+async def test_get_update_count_skips_unreachable_host(mocker: MockerFixture):
+    from backend.exception import TugAgentClientError
+    from backend.modules.containers.containers_model import ContainersModel
+    from backend.modules.hosts.hosts_model import HostsModel
+    from shared.runtime.runtime_models import ContainerInspectResult
+
+    mocker.patch(f"{module_path}.Config.ENABLE_PUBLIC_API", True)
+
+    hosts = [
+        HostsModel(id=1, name="offline", enabled=True, url="http://offline"),
+        HostsModel(id=2, name="online", enabled=True, url="http://online"),
+    ]
+    row = ContainersModel(host_id=2, name="app", update_available=True)
+
+    async def fake_execute(statement):
+        result = mocker.Mock()
+        result.scalars.return_value = result
+        is_hosts = "from hosts" in str(statement).lower()
+        result.all.return_value = hosts if is_hosts else [row]
+        return result
+
+    fake_session = mocker.Mock()
+    fake_session.execute = mocker.AsyncMock(side_effect=fake_execute)
+
+    async def fake_get_async_session():
+        yield fake_session
+
+    app.dependency_overrides[get_async_session] = fake_get_async_session
+
+    offline = mocker.Mock()
+    offline.container.list = mocker.AsyncMock(
+        side_effect=TugAgentClientError(
+            "Agent connection error", "http://offline", "POST", 502, None
+        )
+    )
+    online = mocker.Mock()
+    online.container.list = mocker.AsyncMock(
+        return_value=[ContainerInspectResult(id="a", name="app")]
+    )
+    mocker.patch(
+        f"{module_path}.AgentClientManager.get_host_client",
+        side_effect=lambda host: offline if host.id == 1 else online,
+    )
+
+    response = client.get("/public/update_count")
+
+    assert response.status_code == 200
+    assert response.json() == {"total_updates": 1}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("clusters", "expected"),
+    [
+        # Two managers of one cluster report the same service
+        (("c1", "c1"), 1),
+        (("c1", "c2"), 2),
+        ((None, None), 2),
+    ],
+)
+async def test_get_update_count_includes_swarm_services(
+    mocker: MockerFixture, clusters: tuple[str | None, str | None], expected: int
+):
+    from backend.modules.hosts.hosts_model import HostsModel
+    from backend.modules.services.services_model import SwarmServicesModel
+    from backend.testing import make_service
+
+    mocker.patch(f"{module_path}.Config.ENABLE_PUBLIC_API", True)
+    hosts = [
+        HostsModel(
+            id=i, name=f"h{i}", enabled=True, is_swarm=True, swarm_cluster_id=cluster
+        )
+        for i, cluster in enumerate(clusters, 1)
+    ]
+
+    async def fake_execute(statement):
+        result = mocker.Mock()
+        result.scalars.return_value = result
+        is_hosts = "from hosts" in str(statement).lower()
+        result.all.return_value = hosts if is_hosts else []
+        return result
+
+    fake_session = mocker.Mock()
+    fake_session.execute = mocker.AsyncMock(side_effect=fake_execute)
+
+    async def fake_get_async_session():
+        yield fake_session
+
+    app.dependency_overrides[get_async_session] = fake_get_async_session
+    mocker.patch(
+        f"{module_path}.get_host_services",
+        mocker.AsyncMock(
+            return_value=[
+                SwarmServicesModel(name="web", update_available=True),
+                SwarmServicesModel(name="current", update_available=False),
+                SwarmServicesModel(name="removed", update_available=True),
+            ]
+        ),
+    )
+    agent = mocker.Mock()
+    agent.container.list = mocker.AsyncMock(return_value=[])
+    agent.service.list = mocker.AsyncMock(
+        return_value=[make_service("web"), make_service("current")]
+    )
+    mocker.patch(
+        f"{module_path}.AgentClientManager.get_host_client", return_value=agent
+    )
+
+    response = client.get("/public/update_count")
+
+    assert response.json() == {"total_updates": expected}

@@ -34,47 +34,31 @@ describe('SlickTranslationLoader', () => {
 
   it('loads and parses the yaml catalog', async () => {
     const loader = setup({ image_version: 'v1.44.0\n' });
-    const result = firstValueFrom(loader.getTranslation('ru'));
+    const result = firstValueFrom(loader.getTranslation('en'));
     http
-      .expectOne((r) => r.url === 'i18n/ru.yaml')
+      .expectOne((r) => r.url === 'i18n/en.yaml')
       .flush('A: b', { status: 200, statusText: 'OK' });
     await expect(result).resolves.toEqual({ A: 'b' });
   });
 
   it('sends a trimmed version param and omits it when unknown', () => {
     let loader = setup({ image_version: 'v1.44.0\n' });
-    loader.getTranslation('ru').subscribe();
-    const req = http.expectOne((r) => r.url === 'i18n/ru.yaml');
+    loader.getTranslation('en').subscribe();
+    const req = http.expectOne((r) => r.url === 'i18n/en.yaml');
     expect(req.request.params.get('version')).toBe('v1.44.0');
     req.flush('A: b');
 
     TestBed.resetTestingModule();
     loader = setup(null);
-    loader.getTranslation('ru').subscribe();
-    const req2 = http.expectOne((r) => r.url === 'i18n/ru.yaml');
+    loader.getTranslation('en').subscribe();
+    const req2 = http.expectOne((r) => r.url === 'i18n/en.yaml');
     expect(req2.request.params.has('version')).toBe(false);
     req2.flush('A: b');
   });
 
-  it('falls back to en.yaml when the catalog is missing', async () => {
-    const loader = setup({ image_version: 'v1' });
-    const result = firstValueFrom(loader.getTranslation('de-DE'));
-    http
-      .expectOne((r) => r.url === 'i18n/de-DE.yaml')
-      .flush('', { status: 404, statusText: 'Not Found' });
-    http
-      .expectOne((r) => r.url === 'i18n/de.yaml')
-      .flush('', { status: 404, statusText: 'Not Found' });
-    http.expectOne((r) => r.url === 'i18n/en.yaml').flush('HELLO: Hello');
-    await expect(result).resolves.toEqual({ HELLO: 'Hello' });
-  });
-
-  it('errors when en.yaml itself is missing', async () => {
+  it('errors when the catalog is missing', async () => {
     const loader = setup({ image_version: 'v1' });
     const result = firstValueFrom(loader.getTranslation('en'));
-    http
-      .expectOne((r) => r.url === 'i18n/en.yaml')
-      .flush('', { status: 404, statusText: 'Not Found' });
     http
       .expectOne((r) => r.url === 'i18n/en.yaml')
       .flush('', { status: 404, statusText: 'Not Found' });

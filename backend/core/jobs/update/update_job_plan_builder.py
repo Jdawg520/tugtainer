@@ -33,10 +33,12 @@ from .namespace_mode import (
     namespace_dependency_names,
     namespace_recreate_names,
 )
+from .update_previous_image import get_rollback_image
 from .update_util import (
     get_compose_id,
     get_container_healthcheck_timeout,
     get_dependencies,
+    is_update_held,
 )
 
 
@@ -49,18 +51,23 @@ class UpdateJobPlan:
     # Dependents recreated (same image) because they join a namespace of a
     # container this plan recreates. They are also in affected.
     namespace_recreate: set[str] = field(default_factory=set)
+    # Containers of to_update that return to this previous image instead of
+    # the one behind their tag
+    rollback_images: dict[str, str] = field(default_factory=dict)
 
 
 async def build_update_job_plan(
     host: HostsModel,
     containers: Sequence[ContainerInspectResult],
     manual_for: Sequence[ContainerInspectResult] | None = None,
+    rollback: bool = False,
 ) -> UpdateJobPlan:
     """
     Get update plan for the given containers.
     :param host: host data
     :param containers: containers to process
     :param manual_for: override updatable containers (for manual runs)
+    :param rollback: return manual_for to the previous image, stopped ones too
     """
     if manual_for is None:
         manual_for = []
@@ -90,16 +97,28 @@ async def build_update_job_plan(
             or swarm_service_name(labels) is not None
         )
 
+    # A bad update can leave the container stopped, so a rollback accepts it.
+    rollback_names = {c.name for c in manual_for} if rollback else set()
+
     def _container_can_be_recreated(c: ContainerInspectResult) -> bool:
         return not _untouchable(c) and (
-            is_running_container(c) or not update_only_running
+            is_running_container(c)
+            or not update_only_running
+            or c.name in rollback_names
         )
 
     containers = [c for c in incoming if _container_can_be_recreated(c)]
     manual_for = [c for c in manual_for if _container_can_be_recreated(c)]
 
     to_update: set[str] = set()
-    if manual_for:
+    rollback_images: dict[str, str] = {}
+    if rollback:
+        for c in manual_for:
+            c_name = cast(str, c.name)
+            if spec := get_rollback_image(containers_db.get(c_name)):
+                rollback_images[c_name] = spec
+                to_update.add(c_name)
+    elif manual_for:
         for c in manual_for:
             c_name = cast(str, c.name)
             c_db = containers_db.get(c_name)
@@ -115,6 +134,8 @@ async def build_update_job_plan(
                 lbl if lbl is not None else bool(c_db and c_db.update_enabled)
             )
             if not (c_db and c_db.update_available and auto_update_enabled):
+                continue
+            if is_update_held(c_db):
                 continue
             effective_delay = (
                 c_db.delay_update_for
@@ -240,4 +261,5 @@ async def build_update_job_plan(
         order=order,
         healthcheck_timeouts=healthcheck_timeouts,
         namespace_recreate=namespace_recreate,
+        rollback_images=rollback_images,
     )
