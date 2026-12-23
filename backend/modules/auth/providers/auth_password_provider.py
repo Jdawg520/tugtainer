@@ -14,6 +14,7 @@ from backend.config import Config
 from backend.const import SETUP_CODE_TTL_MIN
 
 from ..auth_schemas import PasswordSetRequestBody
+from ..auth_validators import PASSWORD_MAX_BYTES
 from .auth_provider import AuthProvider
 
 logger = logging.getLogger("auth_password")
@@ -78,7 +79,9 @@ class AuthPasswordProvider(AuthProvider):
                 detail="Password not set",
             )
 
-        if not self._verify_password(password, stored_password_hash):
+        if not isinstance(password, str) or not self._verify_password(
+            password, stored_password_hash
+        ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid password",
@@ -228,7 +231,9 @@ class AuthPasswordProvider(AuthProvider):
 
     def _verify_password(self, plain: str, hashed: str) -> bool:
         """Compare plain text password with hashed password"""
-        plain_bytes: bytes = plain.encode("utf-8")
+        # bcrypt before 5.0 ignored the bytes over the limit, 5.0 raises on them.
+        # Truncation keeps hashes of longer passwords from older versions valid.
+        plain_bytes: bytes = plain.encode("utf-8")[:PASSWORD_MAX_BYTES]
         hashed_bytes: bytes = hashed.encode("utf-8")
         return bcrypt.checkpw(plain_bytes, hashed_bytes)
 

@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from backend.config import Config
 from backend.const import SETUP_CODE_TTL_MIN
@@ -110,3 +111,41 @@ async def test_authorized_change_ignores_setup_code(provider, monkeypatch):
     response = await provider.set_password(MagicMock(), _body())
     assert response.status_code == 201
     assert provider._verify_password(PASSWORD, provider._read_password_hash())
+
+
+@pytest.mark.parametrize(
+    ("password", "valid"),
+    [
+        ("Aa1" + "x" * 69, True),
+        ("Aa1" + "x" * 70, False),
+        # 38 characters, 73 bytes
+        ("Aa1" + "é" * 35, False),
+    ],
+)
+def test_password_is_limited_to_bcrypt_input_size(password: str, valid: bool):
+    if valid:
+        PasswordSetRequestBody(password=password, confirm_password=password)
+        return
+    with pytest.raises(ValidationError, match="72 bytes"):
+        PasswordSetRequestBody(password=password, confirm_password=password)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("password", ["x" * 73, None, 1])
+async def test_login_rejects_unusable_password(provider, password):
+    provider._write_password_hash(provider._get_password_hash(PASSWORD))
+    request = MagicMock()
+    request.json = AsyncMock(return_value={"password": password})
+
+    with pytest.raises(HTTPException) as error:
+        await provider.login(request, MagicMock())
+
+    assert error.value.status_code == 401
+    assert error.value.detail == "Invalid password"
+
+
+def test_long_password_hashed_by_older_bcrypt_stays_valid(provider):
+    # bcrypt before 5.0 hashed only the first 72 bytes
+    stored = provider._get_password_hash("x" * 72)
+    assert provider._verify_password("x" * 80, stored)
+    assert not provider._verify_password("x" * 71, stored)
