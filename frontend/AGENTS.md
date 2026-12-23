@@ -7,7 +7,7 @@ General rules (scope, tests, checks) are in the root [AGENTS.md](../AGENTS.md). 
 ## Layout
 
 - `src/app/features/<feature>/` — screens, `*.store.ts`, `*-api.service.ts`, `*.interface.ts`.
-- `src/app/core/` — HTTP interceptor, auth guard, locale, toast, socket, app initializer.
+- `src/app/core/` — HTTP interceptor, auth guard, toast, socket.
 - `src/app/shared/` — reusable components, pipes, forms, functions, directives.
 - `src/app/app.config.ts`, `app.routes.ts`, `app.store.ts` — bootstrap, lazy routes, app-wide store.
 - `src/testing/mocks/` — TestBed doubles. Import them via `@testing/*`.
@@ -39,7 +39,7 @@ Selectors: elements `app-*` (kebab-case), attribute directives `app*` (camelCase
 - Do not use `@HostBinding` or `@HostListener`. Use the `host` object on `@Component` / `@Directive`.
 - Do not use `ngClass` or `ngStyle`. Use `[class.foo]` and `[style.prop]`.
 - Prefer reactive forms (`FormControl`, `FormGroup`) for form screens. Table filters in this app bind with `FormsModule`.
-- i18n: `TranslatePipe` from `@ngx-translate/core`. App setup is `provideTranslateService` / `provideTranslateLoader` (`SlickTranslationLoader`). Do not import `TranslateModule` into components.
+- i18n: `TranslatePipe` from `@ngx-translate/core`. App setup is `provideTranslateService` / `provideTranslateLoader` (`SlickTranslationLoader`). English is the only catalog (`public/i18n/en.yaml`). Do not import `TranslateModule` into components.
 - HTTP: `provideHttpClient(withInterceptors([...]))`. New interceptors are functions, same as `authInterceptor`.
 - Keep logic in `.ts`, template in `.html`, styles in `.scss`.
 

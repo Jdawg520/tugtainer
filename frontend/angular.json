@@ -32,7 +32,6 @@
             "allowedCommonJsDependencies": [
               "dayjs",
               "dayjs/plugin/*",
-              "dayjs/locale/*",
               "cron-validate"
             ],
             "assets": [

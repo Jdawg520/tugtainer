@@ -320,23 +320,6 @@ describe('App', () => {
         ]);
       });
     });
-
-    it('refreshes labels when the language changes', async () => {
-      fixture.detectChanges();
-      await harness.navigateByUrl('/settings');
-      expect(readBreadcrumbs()).toEqual([
-        { label: 'Settings', icon: undefined, routerLink: '/settings' },
-      ]);
-
-      translateService.setTranslation('ru', {
-        BREADCRUMBS: { ...breadcrumbLabels, SETTINGS: 'Настройки' },
-      });
-      translateService.use('ru');
-
-      expect(readBreadcrumbs()).toEqual([
-        { label: 'Настройки', icon: undefined, routerLink: '/settings' },
-      ]);
-    });
   });
 
   describe('self-update', () => {
