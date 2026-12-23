@@ -209,6 +209,11 @@ async def patch_container_data(
             status.HTTP_403_FORBIDDEN,
             "Hooks are disabled. Set ALLOW_HOOKS=true on the backend to enable them.",
         )
+    host = await get_host(host_id, session)
+    _raise_for_host_status(host)
+    client = AgentClientManager.get_host_client(host)
+    d_cont = await client.container.inspect(c_name)
+    _raise_for_hidden_container(d_cont)
     db_cont = await insert_or_update_container(
         session,
         host_id,
@@ -217,11 +222,6 @@ async def patch_container_data(
             **cast(ContainerInsertOrUpdateData, body.model_dump(exclude_unset=True))
         ),
     )
-    host = await get_host(host_id, session)
-    _raise_for_host_status(host)
-    client = AgentClientManager.get_host_client(host)
-    d_cont = await client.container.inspect(db_cont.name)
-    _raise_for_hidden_container(d_cont)
     cache = await _digest_cache(session, [db_cont])
     return ContainersListItem.from_sources(
         host_id,
