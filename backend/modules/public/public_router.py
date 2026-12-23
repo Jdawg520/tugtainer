@@ -99,10 +99,14 @@ async def get_update_count(
 
     total_updates = 0
     for host in hosts:
-        client = AgentClientManager.get_host_client(host)
-        containers = exclude_hidden_containers(
-            await client.container.list(GetContainerListBodySchema(all=True))
-        )
+        try:
+            client = AgentClientManager.get_host_client(host)
+            containers = exclude_hidden_containers(
+                await client.container.list(GetContainerListBodySchema(all=True))
+            )
+        except Exception:
+            logging.exception(f"Failed to get update count for host {host.id}")
+            continue
         db_result = await session.execute(
             select(ContainersModel).where(ContainersModel.host_id == host.id)
         )

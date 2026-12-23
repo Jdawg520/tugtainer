@@ -12,3 +12,5 @@ The backend API is served under the `/api` base path.
 - `GET /api/public/summary` (requires `ENABLE_PUBLIC_API=true`)
 - `GET /api/public/update_count` (requires `ENABLE_PUBLIC_API=true`)
 - `GET /api/public/is_update_available` (requires `ENABLE_PUBLIC_API=true`)
+
+`update_count` leaves out a host whose agent is unreachable, and logs the error.
