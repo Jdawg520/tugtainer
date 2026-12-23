@@ -36,6 +36,8 @@ AI tools may assist, but the human author is responsible for every change. Commi
 - Application tests (system / integration / e2e) live in [/tests](/tests); see [/tests/README.md](/tests/README.md)
 - CI runs these checks on pull requests and on manual dispatch of the Tests workflow
 - Push to `main` starts Semantic Release, which runs the same checks first and releases only after they succeed
+- Every push to `main` gets a new version in `pyproject.toml`, a `CHANGELOG.md` section, a tag, and a GitHub release. `feat` raises the minor version and a breaking change the major one. Anything else raises the patch version. A commit message that is not a Conventional Commit is left out of the changelog, so its section can be empty
+- A missing tag of the last release is created first, because a fork does not have the upstream tags
 
 ```bash
 # Python lint, format, types

@@ -42,6 +42,18 @@ jobs:
         run: |
           git reset --hard ${{ github.sha }}
 
+      # A fork has no upstream tags. Without the tag of the last release the
+      # version would be counted from the first commit.
+      - name: Setup | Tag the last release if its tag is missing
+        run: |
+          version=$(sed -nE 's/^version = "(.*)"$/\1/p' pyproject.toml | head -n 1)
+          if ! git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
+            commit=$(git log -1 --format=%H --grep="^chore(release): $version\$")
+            test -n "$commit"
+            git tag "v$version" "$commit"
+            git push origin "v$version"
+          fi
+
       - name: Action | Semantic-release
         id: semantic-release
         uses: python-semantic-release/python-semantic-release@v10
@@ -50,8 +62,21 @@ jobs:
           git_committer_name: github-actions[bot]
           git_committer_email: 41898282+github-actions[bot]@users.noreply.github.com
 
+      # Every merge gets a version. The step above skips commits that are not
+      # feat, fix or perf, so release those as a patch.
+      - name: Action | Semantic-release (patch for other changes)
+        if: github.event_name == 'push' && steps.semantic-release.outputs.released != 'true'
+        uses: python-semantic-release/python-semantic-release@v10
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          git_committer_name: github-actions[bot]
+          git_committer_email: 41898282+github-actions[bot]@users.noreply.github.com
+          force: patch
+
+      # Needs the Docker Hub secrets of the upstream repository. A fork builds
+      # its images on GitLab, see docs/GITLAB.md.
       - name: Action | Trigger Prod Build Workflow
-        if: steps.semantic-release.outputs.released == 'true'
+        if: steps.semantic-release.outputs.released == 'true' && github.repository == 'Quenary/tugtainer'
         uses: peter-evans/repository-dispatch@v4
         with:
           event-type: release-event
