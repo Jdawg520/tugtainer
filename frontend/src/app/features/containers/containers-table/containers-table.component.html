@@ -94,9 +94,25 @@
         {{ 'CONTAINERS.NAME' | translate }}
         <p-sortIcon field="name"></p-sortIcon>
       </th>
+      <th class="version-col">
+        {{ 'CONTAINERS.CURRENT_VERSION' | translate }}
+        <i
+          class="pi pi-question-circle"
+          style="margin: 0 0.5rem"
+          [pTooltip]="'CONTAINERS.CURRENT_VERSION_HINT' | translate"
+          tooltipPosition="left"></i>
+      </th>
+      <th class="version-col">
+        {{ 'CONTAINERS.AVAILABLE_VERSION' | translate }}
+        <i
+          class="pi pi-question-circle"
+          style="margin: 0 0.5rem"
+          [pTooltip]="'CONTAINERS.AVAILABLE_VERSION_HINT' | translate"
+          tooltipPosition="left"></i>
+      </th>
       <th
         pSortableColumn="status"
-        style="width: 10%">
+        style="width: 8%">
         {{ 'CONTAINERS.STATUS' | translate }}
         <p-sortIcon field="status"></p-sortIcon>
       </th>
@@ -177,10 +193,12 @@
           <p-tag
             severity="success"
             icon="pi pi-check-circle"
-            [value]="'CONTAINERS.UPDATE_AVAILABLE' | translate"
-            [pTooltip]="container.available_version"
-            [tooltipDisabled]="!container.available_version"></p-tag>
+            [value]="'CONTAINERS.UPDATE_AVAILABLE' | translate"></p-tag>
         }
+      </td>
+      <td class="version-col">{{ container.current_version || '—' }}</td>
+      <td class="version-col">
+        {{ (container.update_available && container.available_version) || '—' }}
       </td>
       <td>
         <p-tag

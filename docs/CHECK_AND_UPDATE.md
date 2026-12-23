@@ -27,7 +27,7 @@ An image reference may include a registry port (`localhost:5000/app:tag`) or a d
 
 A failed registry lookup does not mark the container up to date. `result` stays empty and the stored availability is left as it was.
 
-When the digests differ, the app also resolves a version and a build time for the pending image. An up-to-date container makes no extra registry request. The version comes from `org.opencontainers.image.version`, then `org.label-schema.version`. It is a publisher hint, with the same limits as [previous image](#previous-image). The build time is the image `created` field. The container card shows both. Tables keep the "Update available" tag and put the version in its tooltip.
+When the digests differ, the app also resolves a version and a build time for the pending image. An up-to-date container makes no extra registry request. The version comes from `org.opencontainers.image.version`, then `org.label-schema.version`. It is a publisher hint, with the same limits as [previous image](#previous-image). The build time is the image `created` field. The container card shows both. The containers table lists the current and the available version, with a dash when the image declares none. The services table keeps the "Update available" tag and puts the version in its tooltip.
 
 `PULL_BEFORE_CHECK` is off by default. It pulls before the digest comparison, which matters for a registry proxy.
 
