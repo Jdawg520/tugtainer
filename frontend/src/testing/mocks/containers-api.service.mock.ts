@@ -7,6 +7,7 @@ export const getContainersApiServiceMock = (): Mocked<ContainersApiService> => {
     get: vi.fn(),
     checkContainer: vi.fn(),
     updateContainer: vi.fn(),
+    rollbackContainer: vi.fn(),
     hostState: vi.fn(),
     patch: vi.fn(),
     controlContainers: vi.fn(),

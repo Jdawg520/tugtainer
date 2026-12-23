@@ -73,6 +73,13 @@ export class ContainersApiService extends BaseApiService<'/containers'> {
     return this.updateHost(host_id, [name]);
   }
 
+  rollbackContainer(host_id: number, name: string): Observable<string> {
+    return this.httpClient.post<string>(
+      `${this.basePath}/rollback/${host_id}/${name}`,
+      {},
+    );
+  }
+
   /**
    * Unified per-host job state
    */

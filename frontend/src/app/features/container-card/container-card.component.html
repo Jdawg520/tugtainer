@@ -1,3 +1,5 @@
+<p-confirmpopup></p-confirmpopup>
+
 <p-toolbar>
   <ng-template #start>
     <p-button
@@ -295,6 +297,15 @@
                 {{ 'CONTAINERS.PREVIOUS_IMAGE' | translate }}
               </label>
             </p-ifta-label>
+            @if (canRollback()) {
+              <p-button
+                icon="pi pi-undo"
+                severity="warn"
+                outlined
+                [label]="'CONTAINERS.ROLLBACK' | translate"
+                [disabled]="rollbackDisabled()"
+                (onClick)="onRollback($event)"></p-button>
+            }
           }
 
           <p-divider></p-divider>

@@ -7,6 +7,7 @@ from pytest_mock import MockerFixture
 from backend.core.jobs.update.update_job_executor import execute_update_job
 from backend.core.jobs.update.update_job_plan_builder import UpdateJobPlan
 from backend.enums.hook_name_enum import EHookName
+from backend.exception import TugAgentClientError
 from shared.agent_protocol import AGENT_UPGRADE_MESSAGE, AgentProtocol
 from shared.runtime.runtime_errors import RuntimePreflightError
 from shared.runtime.runtime_models import (
@@ -1012,3 +1013,103 @@ async def test_stopped_namespace_dependent_is_recreated_without_start(
     assert created == ["vpn", "client"]
     started = [call.args[0] for call in runtime.container.start.await_args_list]
     assert started == ["vpn"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("healthy", "pull_error", "expected"),
+    [
+        ([True], None, "rolled_back"),
+        # The previous image fails its healthcheck, the newer one is restored
+        ([False, True], None, "failed"),
+        ([], RuntimeError("manifest unknown"), "failed"),
+    ],
+)
+async def test_manual_rollback(
+    mocker: MockerFixture,
+    healthy: list[bool],
+    pull_error: Exception | None,
+    expected: str,
+) -> None:
+    container = SimpleNamespace(
+        name="web",
+        image="sha256:new",
+        config=SimpleNamespace(image="nginx:latest"),
+        state=SimpleNamespace(status="running", health=None),
+    )
+    new_image = ImageInspectResult(id="sha256:new", repo_tags=["nginx:latest"])
+    old_image = ImageInspectResult(id="sha256:old")
+    client = MagicMock()
+    client.image.inspect = AsyncMock(
+        side_effect=[
+            new_image,
+            TugAgentClientError("missing", "/api", "GET", 404, None),
+        ]
+    )
+    client.image.pull = AsyncMock(return_value=old_image, side_effect=pull_error)
+    client.image.tag = AsyncMock()
+    client.container = AsyncMock()
+    client.container.inspect.return_value = container
+    client.container.create.return_value = container
+    client.public.version = AsyncMock(
+        return_value=AgentProtocol(version="dev", protocol=2)
+    )
+    mocker.patch(f"{base_module}.SettingsStorage.get", return_value=0)
+    mocker.patch(f"{base_module}.asyncio.sleep", new=AsyncMock())
+    mocker.patch(f"{base_module}.disconnect_all_networks", new=AsyncMock())
+    mocker.patch(f"{base_module}.Config.ALLOW_HOOKS", True)
+    mocker.patch(f"{base_module}.get_hooks_map", new=AsyncMock(return_value={}))
+    run_hooks = mocker.patch(f"{base_module}.run_hooks", new=AsyncMock(return_value=[]))
+    config, merged = MagicMock(name="config"), MagicMock(name="merged")
+    mocker.patch(f"{base_module}.get_container_config", return_value=(config, []))
+    mocker.patch(f"{base_module}.diff_container_config_with_image", return_value=merged)
+    mocker.patch(f"{base_module}.build_create_request", return_value=({}, None))
+    mocker.patch(
+        f"{base_module}.wait_for_container_healthy",
+        new=AsyncMock(side_effect=[(ok, container) for ok in healthy]),
+    )
+    after_update = mocker.patch(
+        f"{base_module}.update_containers_data_after_execution", new=AsyncMock()
+    )
+    after_rollback = mocker.patch(
+        f"{base_module}.update_containers_data_after_rollback", new=AsyncMock()
+    )
+
+    results = await execute_update_job(
+        client,
+        SimpleNamespace(id=1, name="host"),  # type: ignore[arg-type]
+        [container],  # type: ignore[list-item]
+        UpdateJobPlan(
+            to_update={"web"},
+            affected=set(),
+            order=["web"],
+            healthcheck_timeouts={"web": 1},
+            rollback_images={"web": "nginx@sha256:old"},
+        ),
+        docker_version=None,
+    )
+
+    assert results[0].result == expected
+    client.image.pull.assert_awaited_once()
+    assert client.image.pull.await_args.args[0].image == "nginx@sha256:old"
+    after_update.assert_not_awaited()
+    after_rollback.assert_awaited_once()
+
+    tags = [
+        (c.args[0].spec_or_id, c.args[0].tag) for c in client.image.tag.await_args_list
+    ]
+    created = [c.args[0] for c in client.container.create.await_args_list]
+    hooks = [c.args[3] for c in run_hooks.await_args_list]
+    if pull_error:
+        client.container.stop.assert_not_awaited()
+        assert (tags, created, hooks) == ([], [], [])
+        return
+    before = [EHookName.PRE_STOP, EHookName.PRE_ROLLBACK]
+    if expected == "rolled_back":
+        assert tags == [("sha256:old", "nginx:latest")]
+        assert created == [merged]
+        assert hooks == [*before, EHookName.POST_ROLLBACK]
+    else:
+        assert tags == [("sha256:old", "nginx:latest"), ("sha256:new", "nginx:latest")]
+        assert created == [merged, config]
+        assert hooks == before

@@ -7,7 +7,7 @@ from pytest_mock import MockerFixture
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app import app
-from backend.const import TUGTAINER_HIDDEN_LABEL
+from backend.const import TUGTAINER_HIDDEN_LABEL, TUGTAINER_PROTECTED_LABEL
 from backend.core.agent_client import (
     AgentClient,
     AgentClientContainer,
@@ -462,3 +462,46 @@ async def test_patch_container_rejected_request_stores_nothing(
 
     assert response.status_code == (409 if case == "host_disabled" else 404)
     insert_mock.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("digests", "labels", "expected"),
+    [
+        (["web@sha256:old"], {}, 200),
+        ([], {}, 409),
+        (["web@sha256:old"], {TUGTAINER_PROTECTED_LABEL: "true"}, 403),
+        (["web@sha256:old"], {TUGTAINER_HIDDEN_LABEL: "true"}, 404),
+    ],
+)
+def test_rollback_container(
+    mocker: MockerFixture, digests: list[str], labels: dict[str, str], expected: int
+):
+    host = mocker.Mock(id=1, enabled=True)
+    mocker.patch(f"{base_module}.get_host", AsyncMock(return_value=host))
+    agent = mocker.Mock()
+    agent.container.inspect = AsyncMock(
+        return_value=ContainerInspectResult(
+            id="c", name="web", config=ContainerConfig(labels=labels)
+        )
+    )
+    mocker.patch(
+        f"{base_module}.AgentClientManager.get_host_client", return_value=agent
+    )
+    enqueue = mocker.patch(
+        f"{base_module}._enqueue_host_job", AsyncMock(return_value="job")
+    )
+    found = MagicMock()
+    found.scalar_one_or_none.return_value = ContainersModel(
+        host_id=1, name="web", previous_image_digests=digests
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.execute.return_value = found
+    app.dependency_overrides[get_async_session] = lambda: session
+
+    response = client.post("/containers/rollback/1/web")
+
+    assert response.status_code == expected
+    if expected == 200:
+        enqueue.assert_awaited_once_with(host, "rollback", ["web"])
+    else:
+        enqueue.assert_not_awaited()

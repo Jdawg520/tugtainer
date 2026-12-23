@@ -113,6 +113,12 @@ class ContainersModel(BaseModel):
         String,
         nullable=True,
     )
+    # Digests of the image that a rollback replaced. A scheduled update waits
+    # until the registry serves something else. Cleared by the next update.
+    held_digests: Mapped[list[str] | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
     # Update lifecycle hooks (see ContainerHooks), stored as
     # {"pre_update": ["cmd1", ...], "post_update": [...], ...}.
     # Only executed when backend ALLOW_HOOKS and the host's agent ALLOW_EXEC

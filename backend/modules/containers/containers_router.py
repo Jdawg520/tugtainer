@@ -20,6 +20,7 @@ from backend.core.jobs.jobs_coordinator import host_job_coordinator
 from backend.core.jobs.jobs_schemas import HostState, JobKind
 from backend.core.jobs.jobs_util import get_host_cache_key
 from backend.core.jobs.update.update_all import update_all_hosts
+from backend.core.jobs.update.update_previous_image import get_rollback_image
 from backend.db.session import get_async_session
 from backend.modules.auth.auth_util import is_authorized_req
 from backend.modules.hosts.hosts_model import HostsModel
@@ -335,6 +336,36 @@ async def update_container(
 ) -> str:
     host = await get_host(host_id, session)
     return await _enqueue_host_job(host, "update", [c_name])
+
+
+@containers_router.post(
+    path="/rollback/{host_id}/{c_name}",
+    description=(
+        "Return a container to the image it ran before the last update. "
+        "Returns host progress cache id."
+    ),
+)
+async def rollback_container(
+    host_id: int,
+    c_name: str,
+    session: AsyncSession = Depends(get_async_session),
+) -> str:
+    host = await get_host(host_id, session)
+    _raise_for_host_status(host)
+    client = AgentClientManager.get_host_client(host)
+    inspect = await client.container.inspect(c_name)
+    _raise_for_hidden_container(inspect)
+    _raise_for_protected_container(inspect)
+    result = await session.execute(
+        select(ContainersModel)
+        .where(ContainersModel.host_id == host_id, ContainersModel.name == c_name)
+        .limit(1)
+    )
+    if not get_rollback_image(result.scalar_one_or_none()):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "No previous image to roll back to"
+        )
+    return await _enqueue_host_job(host, "rollback", [c_name])
 
 
 @containers_router.get(

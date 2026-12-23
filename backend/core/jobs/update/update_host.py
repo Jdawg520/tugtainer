@@ -24,6 +24,7 @@ async def run_update_host_job(
     manual: bool = False,
     names: Sequence[str] | None = None,
     tracker: HostJobTracker | None = None,
+    rollback: bool = False,
 ) -> bool:
     """
     Update containers of specified host.
@@ -32,12 +33,13 @@ async def run_update_host_job(
     :param manual: manual update includes all containers with available updates
     :param names: if set, only these containers are treated as manual_for
     :param tracker: unified per-host job tracker
+    :param rollback: return the named containers to their previous image
     """
     tracker = tracker or HostJobTracker(host)
     logger: Final = logging.getLogger(f"run_update_host_job.{host.id}:{host.name}")
 
     try:
-        logger.info("Starting update")
+        logger.info("Starting rollback" if rollback else "Starting update")
 
         try:
             docker_version = await client.common.version()
@@ -56,7 +58,13 @@ async def run_update_host_job(
         else:
             manual_for = []
 
-        plan = await build_update_job_plan(host, containers, manual_for)
+        plan = await build_update_job_plan(
+            host, containers, manual_for, rollback=rollback
+        )
+
+        if rollback and not plan.to_update:
+            logger.error("No selected container can be rolled back")
+            return False
 
         tracker.set_status(EJobStatus.UPDATING)
 
@@ -75,7 +83,7 @@ async def run_update_host_job(
             except Exception:
                 logger.exception("Failed to prune images")
 
-        logger.info("Update completed")
+        logger.info("Rollback completed" if rollback else "Update completed")
         # Dependents and rollbacks keep their own slot status. A selected
         # container that failed, or finished with no result, must not leave
         # the host job green.

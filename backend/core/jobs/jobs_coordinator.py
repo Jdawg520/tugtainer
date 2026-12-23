@@ -13,7 +13,9 @@ from backend.modules.hosts.hosts_model import HostsModel
 
 logger = logging.getLogger("host_job_coordinator")
 
-UPDATE_KINDS: Final[frozenset[JobKind]] = frozenset({"update", "update_services"})
+UPDATE_KINDS: Final[frozenset[JobKind]] = frozenset(
+    {"update", "rollback", "update_services"}
+)
 
 
 @dataclass
@@ -223,6 +225,15 @@ class HostJobCoordinator:
                                 else True,
                                 names=names_list,
                                 tracker=tracker,
+                            )
+                        elif runtime.kind == "rollback":
+                            ok = await run_update_host_job(
+                                host,
+                                client,
+                                manual=True,
+                                names=names_list or [],
+                                tracker=tracker,
+                                rollback=True,
                             )
                         elif runtime.kind == "check_services":
                             ok = await run_check_services_job(

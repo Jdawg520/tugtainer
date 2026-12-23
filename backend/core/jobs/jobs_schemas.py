@@ -3,7 +3,7 @@ from typing import Literal, TypedDict
 from backend.core.jobs.jobs_results import JobItemResult
 from backend.enums.job_status_enum import EJobStatus
 
-JobKind = Literal["check", "update", "check_services", "update_services"]
+JobKind = Literal["check", "update", "rollback", "check_services", "update_services"]
 
 
 class JobBase(TypedDict, total=False):

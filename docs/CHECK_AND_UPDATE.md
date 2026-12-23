@@ -85,6 +85,18 @@ A successful update records the image the container was running before it. The v
 
 A rollback or a failure does not record a previous image: the container is still on that image. If none of the three values can be read, the stored ones stay. The app does not search the registry for a tag that matches a digest. The card and [notification templates](NOTIFICATIONS.md) show the recorded values.
 
+### Manual rollback
+
+The container card offers a rollback when `previous_image_digests` holds a digest. A tag alone is not enough, because it may point at another image by now. The rollback runs as a host job and uses the update engine: the same preflight, dependents, namespace handling, and health wait. A protected container, a Swarm task, and a container whose image reference is a digest are refused.
+
+- The previous image is taken from the host, or pulled by its digest when it was pruned. If the registry no longer serves it, the job fails and the container keeps running.
+- The local tag is moved to that image, so the container keeps its image reference and later checks still follow the tag. Another container on the same tag gets that image when it is recreated without a pull.
+- If the previous image does not become healthy, the newer image is restored and the result is `failed`.
+- Only the image is restored. Volumes and databases stay as the newer version left them.
+- A stopped container can be rolled back and stays stopped. One in a restart loop is started.
+
+After a rollback the update shows as available again. `held_digests` stores the digests of the replaced image, and a scheduled update skips the container until the registry serves a different one. A manual update applies it at any time. The next update clears the hold. The recorded previous image is used up, so a second rollback needs another update first.
+
 ## Swarm
 
 Adding a host, and later status checks, set the Swarm flag when the agent is a manager. The host dashboard then shows Swarm services. A task container stays in the container list, is not checked against the registry, and is not marked available. The containers page does not offer check or update controls for it. Container update refuses it.

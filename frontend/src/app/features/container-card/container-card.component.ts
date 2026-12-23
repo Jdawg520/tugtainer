@@ -21,7 +21,9 @@ import {
   AccordionContent,
   Accordion,
 } from '@openng/optimus-ui/accordion';
-import { TranslatePipe } from '@ngx-translate/core';
+import { TranslatePipe, TranslateService } from '@ngx-translate/core';
+import { ConfirmationService } from '@openng/optimus-ui/api';
+import { ConfirmPopup } from '@openng/optimus-ui/confirmpopup';
 import { IftaLabel } from '@openng/optimus-ui/iftalabel';
 import { InputText } from '@openng/optimus-ui/inputtext';
 import { InputNumber } from '@openng/optimus-ui/inputnumber';
@@ -45,6 +47,7 @@ import { InspectComponent } from '@shared/components/inspect/inspect.component';
 import { SettingsStore } from '../settings/settings.store';
 import { ESettingKey } from '../settings/settings.interface';
 import { Divider } from '@openng/optimus-ui/divider';
+import { isContainerBusy } from '@shared/interfaces/jobs.interface';
 
 @Component({
   selector: 'app-container-card',
@@ -73,7 +76,9 @@ import { Divider } from '@openng/optimus-ui/divider';
     DayjsPipe,
     InspectComponent,
     Divider,
+    ConfirmPopup,
   ],
+  providers: [ConfirmationService],
   templateUrl: './container-card.component.html',
   styleUrl: './container-card.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -82,6 +87,8 @@ export class ContainerCardComponent implements OnDestroy {
   private readonly activatedRoute = inject(ActivatedRoute);
   protected readonly containersStore = inject(ContainersStore);
   private readonly settingsStore = inject(SettingsStore);
+  private readonly confirmationService = inject(ConfirmationService);
+  private readonly translateService = inject(TranslateService);
 
   protected readonly EContainerStatusSeverity = EContainerStatusSeverity;
   protected readonly EContainerHealthSeverity = EContainerHealthSeverity;
@@ -140,6 +147,28 @@ export class ContainerCardComponent implements OnDestroy {
     const digests = item?.previous_image_digests ?? [];
     const tags = item?.previous_image_tags ?? [];
     return (digests.length ? digests : tags).join('\n');
+  });
+  /**
+   * Whether the previous image can be restored. Only a digest pins the exact
+   * image, and these containers are never recreated from the app.
+   */
+  protected readonly canRollback = computed<boolean>(() => {
+    const item = this.containersStore.selected();
+    return Boolean(
+      item &&
+      !item.protected &&
+      !item.swarm_service &&
+      item.previous_image_digests?.some((digest) => digest.includes('@')),
+    );
+  });
+  protected readonly rollbackDisabled = computed<boolean>(() => {
+    const item = this.containersStore.selected();
+    const host = this.containersStore.host();
+    return (
+      !!item?.loading ||
+      host?.loading === 'prune' ||
+      isContainerBusy(host?.jobState, item?.name)
+    );
   });
   /**
    * Whether the card has derived fields to separate from the editable ones:
@@ -222,6 +251,25 @@ export class ContainerCardComponent implements OnDestroy {
   protected onUpdate(): void {
     const c = this.containersStore.selected();
     this.containersStore.updateContainer({ containerName: c.name });
+  }
+
+  protected onRollback(event: Event): void {
+    const c = this.containersStore.selected();
+    this.confirmationService.confirm({
+      target: event.currentTarget as EventTarget,
+      message: this.translateService.instant('CONTAINERS.ROLLBACK_CONFIRM'),
+      rejectButtonProps: {
+        label: this.translateService.instant('GENERAL.CANCEL'),
+        severity: 'secondary',
+        outlined: true,
+      },
+      acceptButtonProps: {
+        label: this.translateService.instant('CONTAINERS.ROLLBACK'),
+        severity: 'warn',
+      },
+      accept: () =>
+        this.containersStore.rollbackContainer({ containerName: c.name }),
+    });
   }
 
   protected onCommand(command: TControlContainerCommand): void {

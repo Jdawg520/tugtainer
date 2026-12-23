@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 
 from backend.core.jobs.jobs_results import ContainerJobOutcome
+from backend.modules.containers.containers_model import ContainersModel
 from backend.util.get_version_from_labels import get_version_from_labels
 from shared.runtime.runtime_models import (
     ImageInspectResult,
@@ -45,6 +46,16 @@ def get_previous_image(
         tags=list(image.repo_tags or []),
         version=get_version_from_labels(image.config.labels if image.config else None),
     )
+
+
+def get_rollback_image(container: ContainersModel | None) -> str | None:
+    """
+    Pullable reference of the previous image, or None when a rollback is not
+    possible. A tag may point at another image by now, so only a digest counts.
+    """
+    if not container:
+        return None
+    return next((d for d in container.previous_image_digests or [] if "@" in d), None)
 
 
 def get_previous_image_for_result(

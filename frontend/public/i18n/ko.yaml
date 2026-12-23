@@ -94,6 +94,7 @@ ACTIONS:
   UPDATE_ALL: 전체 업데이트
   JOB_CHECK: 확인
   JOB_UPDATE: 업데이트
+  JOB_ROLLBACK: 롤백
   JOB_CHECK_SERVICES: 서비스 확인
   JOB_UPDATE_SERVICES: 서비스 업데이트
   JOB_LOG: 로그
@@ -206,7 +207,12 @@ CONTAINERS:
   PREVIOUS_IMAGE: 이전 이미지
   PREVIOUS_IMAGE_HINT: |-
     컨테이너가 마지막 업데이트 전에 사용하던 이미지입니다.
-    해당 버전으로 되돌리려면 compose 파일에 고정하세요.
+    롤백하면 이 이미지로 복원됩니다. 해당 버전을 유지하려면 compose 파일에 고정하세요.
+  ROLLBACK: 롤백
+  ROLLBACK_CONFIRM: |-
+    이 컨테이너를 이전 이미지로 되돌릴까요?
+    이미지만 복원됩니다. 새 버전이 변경한 데이터는 그대로 남으며,
+    이전 버전에서 읽지 못할 수 있습니다.
   PREVIOUS_IMAGE_VERSION: 이전 이미지 버전
   PREVIOUS_IMAGE_VERSION_HINT: |-
     이전 이미지의 레이블에 기록된 버전입니다.

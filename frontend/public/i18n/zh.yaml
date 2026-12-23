@@ -94,6 +94,7 @@ ACTIONS:
   UPDATE_ALL: 全部更新
   JOB_CHECK: 检查
   JOB_UPDATE: 更新
+  JOB_ROLLBACK: 回滚
   JOB_CHECK_SERVICES: 检查服务
   JOB_UPDATE_SERVICES: 更新服务
   JOB_LOG: 日志
@@ -202,7 +203,12 @@ CONTAINERS:
   PREVIOUS_IMAGE: 上一个镜像
   PREVIOUS_IMAGE_HINT: |-
     容器上次更新前所使用的镜像。
-    在 compose 文件中固定它即可回退到该版本。
+    回滚会恢复该镜像。若要保持该版本，请在 compose 文件中固定它。
+  ROLLBACK: 回滚
+  ROLLBACK_CONFIRM: |-
+    将此容器恢复到上一个镜像？
+    仅恢复镜像。新版本更改过的数据不会还原，
+    旧版本可能无法读取这些数据。
   PREVIOUS_IMAGE_VERSION: 上一个镜像版本
   PREVIOUS_IMAGE_VERSION_HINT: |-
     上一个镜像标签中记录的版本。

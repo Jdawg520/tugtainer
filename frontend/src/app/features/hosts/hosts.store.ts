@@ -81,7 +81,7 @@ export function hostJobIsCheck(kind: TJobKind | null | undefined): boolean {
 }
 
 export function hostJobIsUpdate(kind: TJobKind | null | undefined): boolean {
-  return kind === 'update' || kind === 'update_services';
+  return kind === 'update' || kind === 'rollback' || kind === 'update_services';
 }
 
 /** Loading flag for the host row while a check or update job is current. */
