@@ -19,7 +19,7 @@ flowchart TD
   Status -- starting --> Hist[Record history only]
 ```
 
-A restart is attempted when `consecutive_failures` reaches `(restart_attempts + 1) * HEALTH_MONITOR_N_TO_RESTART`, and at most `HEALTH_MONITOR_RESTART_ATTEMPTS` times. `HEALTH_MONITOR_N_TO_RESTART` defaults to `-1`, which disables restarts. `HEALTH_MONITOR_N_TO_NTFY` below `1` disables notifications. Schedule is `HEALTH_MONITOR_CRON_EXPR`.
+A restart is attempted when `consecutive_failures` reaches `(restart_attempts + 1) * HEALTH_MONITOR_N_TO_RESTART`, and at most `HEALTH_MONITOR_RESTART_ATTEMPTS` times. A restart that fails also counts as an attempt. `HEALTH_MONITOR_N_TO_RESTART` defaults to `-1`, which disables restarts. `HEALTH_MONITOR_N_TO_NTFY` below `1` disables notifications. Schedule is `HEALTH_MONITOR_CRON_EXPR`.
 
 History older than `HEALTH_MONITOR_HISTORY_DAYS` is deleted. `0` or below keeps it.
 

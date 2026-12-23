@@ -611,3 +611,58 @@ async def test_check_all_containers_health(mocker: MockerFixture):
     assert check_host_mock.call_count == 2
     check_host_mock.assert_any_call(1)
     check_host_mock.assert_any_call(2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("restart_error", "wait_error", "expect_restarted"),
+    [
+        (RuntimeError("restart failed"), None, False),
+        (None, RuntimeError("inspect failed"), True),
+    ],
+)
+async def test_do_check_host_health_failed_restart_uses_an_attempt(
+    mocker: MockerFixture,
+    restart_error: Exception | None,
+    wait_error: Exception | None,
+    expect_restarted: bool,
+):
+    host = SimpleNamespace(id=1, name="host1", enabled=True, container_hc_timeout=60)
+    db_container = SimpleNamespace(id=1, name="app", healthcheck_timeout=30)
+    state = ContainerHealthState(
+        host_id=1,
+        container_id=1,
+        consecutive_failures=0,
+        restart_attempts=0,
+        is_notified=False,
+    )
+    session, _ = _host_health_session(mocker, host, [db_container], state)
+
+    client_manager_mock = mocker.patch(f"{base_module}.AgentClientManager")
+    host_client = MagicMock()
+    host_client.container.list = AsyncMock(
+        return_value=[
+            SimpleNamespace(
+                id="c1",
+                name="app",
+                state=SimpleNamespace(status="running", health=SimpleNamespace()),
+            )
+        ]
+    )
+    host_client.container.restart = AsyncMock(side_effect=restart_error)
+    client_manager_mock.get_host_client.return_value = host_client
+
+    mocker.patch(f"{base_module}.SettingsStorage.get", return_value="1")
+    mocker.patch(
+        f"{base_module}.get_container_health_status_str", return_value="unhealthy"
+    )
+    mocker.patch(
+        f"{base_module}.wait_for_container_healthy", AsyncMock(side_effect=wait_error)
+    )
+    mocker.patch(f"{base_module}._send_health_notifications", AsyncMock())
+
+    await _do_check_host_health(1)
+
+    assert state.restart_attempts == 1
+    history = session.add.call_args.args[0]
+    assert history.restarted is expect_restarted

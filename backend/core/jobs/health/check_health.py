@@ -194,18 +194,18 @@ async def _do_check_host_health(host_id: int) -> None:
                     >= (state.restart_attempts + 1) * n_to_restart
                     and state.restart_attempts < max_restarts
                 ):
+                    # A failed restart also uses an attempt, so the limit holds.
+                    state.restart_attempts += 1
                     try:
                         logger.info(
                             f"Restarting unhealthy container {cont.name} on host {host_id}"
                         )
                         _ = await client.container.restart(cast(str, cont.id))
+                        restarted = True
 
                         # Wait for it to become healthy
                         timeout = get_container_healthcheck_timeout(host, db_c)
                         _ = await wait_for_container_healthy(client, cont, timeout)
-
-                        state.restart_attempts += 1
-                        restarted = True
                     except Exception:
                         logger.exception(f"Failed to restart container {cont.name}")
 
