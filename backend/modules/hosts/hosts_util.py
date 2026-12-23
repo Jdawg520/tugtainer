@@ -83,6 +83,20 @@ async def get_host(host_id: int, session: AsyncSession) -> HostsModel:
     return host
 
 
+async def raise_if_host_name_taken(
+    name: str,
+    session: AsyncSession,
+    exclude_id: int | None = None,
+) -> None:
+    """Raise 400 if another host has this name."""
+    stmt = select(HostsModel.id).where(HostsModel.name == name)
+    if exclude_id is not None:
+        stmt = stmt.where(HostsModel.id != exclude_id)
+    result = await session.execute(stmt.limit(1))
+    if result.scalar_one_or_none() is not None:
+        raise HTTPException(400, "Host name is already taken")
+
+
 async def annotate_available_updates_count(
     hosts: list[HostInfo], session: AsyncSession
 ) -> None:

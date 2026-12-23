@@ -10,6 +10,7 @@ from backend.modules.auth.auth_util import is_authorized_req
 from backend.modules.hosts.hosts_util import (
     annotate_available_updates_count,
     get_host,
+    raise_if_host_name_taken,
     validate_agent_url_against_ssrf,
 )
 
@@ -55,11 +56,7 @@ async def create(
     session: AsyncSession = Depends(get_async_session),
 ):
     await validate_agent_url_against_ssrf(body.url)
-    stmt = select(HostsModel).where(HostsModel.name == body.name).limit(1)
-    result = await session.execute(stmt)
-    host = result.scalar_one_or_none()
-    if host:
-        raise HTTPException(400, "Host name is already taken")
+    await raise_if_host_name_taken(body.name, session)
     _body = body.model_dump(exclude_unset=True)
     new_host = HostsModel(**_body)
     session.add(new_host)
@@ -109,6 +106,7 @@ async def update(
 ):
     await validate_agent_url_against_ssrf(body.url)
     host = await get_host(id, session)
+    await raise_if_host_name_taken(body.name, session, exclude_id=id)
     changes = body.model_dump(
         exclude={"is_changing_secret", "secret"},
         exclude_unset=True,
