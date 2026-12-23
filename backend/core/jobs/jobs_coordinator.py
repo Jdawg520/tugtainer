@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from dataclasses import dataclass, field
+from typing import Final
 from uuid import uuid4
 
 from backend.core.agent_client import AgentClientManager
@@ -11,6 +12,8 @@ from backend.enums.job_status_enum import EJobStatus
 from backend.modules.hosts.hosts_model import HostsModel
 
 logger = logging.getLogger("host_job_coordinator")
+
+UPDATE_KINDS: Final[frozenset[JobKind]] = frozenset({"update", "update_services"})
 
 
 @dataclass
@@ -101,6 +104,13 @@ class HostJobCoordinator:
         """Whether any host has a running or queued job."""
         return any(
             not job.done.is_set() for jobs in self._queues.values() for job in jobs
+        )
+
+    def is_updating(self, host_id: int) -> bool:
+        """Whether a job that replaces containers is running on the host."""
+        return any(
+            job.started and not job.done.is_set() and job.kind in UPDATE_KINDS
+            for job in self._queues.get(host_id, [])
         )
 
     def hold(self) -> bool:

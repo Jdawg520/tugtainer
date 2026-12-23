@@ -409,3 +409,24 @@ async def test_hold_defers_jobs_until_release(mocker) -> None:
     await asyncio.wait_for(job.done.wait(), 1)
 
     check.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("kind", "started", "done", "expected"),
+    [
+        ("update", True, False, True),
+        ("update_services", True, False, True),
+        ("update", False, False, False),
+        ("update", True, True, False),
+        ("check", True, False, False),
+    ],
+)
+def test_is_updating(kind: Any, started: bool, done: bool, expected: bool) -> None:
+    coordinator = HostJobCoordinator()
+    job = HostJobRuntime(kind=kind, names=None, manual=True, started=started)
+    if done:
+        job.done.set()
+    coordinator._queues[1] = [job]
+
+    assert coordinator.is_updating(1) is expected
+    assert coordinator.is_updating(2) is False

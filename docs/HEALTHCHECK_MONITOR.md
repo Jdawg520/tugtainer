@@ -23,6 +23,10 @@ A restart is attempted when `consecutive_failures` reaches `(restart_attempts + 
 
 History older than `HEALTH_MONITOR_HISTORY_DAYS` is deleted. `0` or below keeps it.
 
+A notification that reaches no URL is sent again on the next run, and the history marks only delivered ones. One delivered URL is enough: the others are not retried.
+
+The monitor skips a host while an update runs on it, so it does not restart a container that is being replaced.
+
 The wait after a restart uses the container override when set, otherwise the host `container_hc_timeout` (default 60 seconds). `protected` does not block this restart. A `starting` status is stored in history and does not notify, restart, or reset counters.
 
 Settings live under Menu → Settings. The host dashboard summarizes healthy and unhealthy containers. The history view is `/hosts/:id/health` (time, container, status, restart, notification). Notification content is in [Notifications](./NOTIFICATIONS.md#health-monitor).

@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from collections.abc import Coroutine
+from dataclasses import dataclass
 from typing import Final, TypedDict, cast
 
 from jinja2.sandbox import SandboxedEnvironment
@@ -20,6 +21,7 @@ from backend.core.container_util.is_running_container import is_running_containe
 from backend.core.container_util.wait_for_container_healthy import (
     wait_for_container_healthy,
 )
+from backend.core.jobs.jobs_coordinator import host_job_coordinator
 from backend.core.jobs.update.update_util import get_container_healthcheck_timeout
 from backend.core.notifications_core import send_notification
 from backend.db.session import async_session_maker
@@ -43,6 +45,15 @@ _host_running_locks: set[int] = set()
 class HealthMonitorNotificationBatchItem(TypedDict):
     container: ContainerInspectResult
     status: str
+
+
+@dataclass
+class _PendingNotification:
+    """Rows to update once the notification is delivered."""
+
+    item: HealthMonitorNotificationBatchItem
+    state: ContainerHealthState
+    history: ContainerHealthHistory
 
 
 async def check_all_containers_health() -> None:
@@ -121,9 +132,15 @@ async def _do_check_host_health(host_id: int) -> None:
         DEFAULT_HEALTH_MONITOR_RESTART_ATTEMPTS,
     )
 
-    notifications_batch: list[HealthMonitorNotificationBatchItem] = []
+    pending: list[_PendingNotification] = []
 
     for cont in agent_containers:
+        # An update stops and replaces containers, so a restart would interfere
+        # and a failed probe says nothing about the container.
+        if host_job_coordinator.is_updating(host_id):
+            logger.info(f"Host {host_id} is updating, skipping the remaining checks")
+            break
+
         # Skip containers that don't have healthcheck
         if not cont.state or not cont.state.health:
             logger.debug(f"Container {cont.name} has no healthcheck, skipping")
@@ -169,21 +186,12 @@ async def _do_check_host_health(host_id: int) -> None:
                 session.add(state)
 
             restarted = False
-            notified = False
+            should_notify = False
 
             if status == "healthy":
-                if state.is_notified:
-                    notifications_batch.append(
-                        {
-                            "container": cont,
-                            "status": "healthy",
-                        }
-                    )
-                    notified = True
-
+                should_notify = state.is_notified
                 state.consecutive_failures = 0
                 state.restart_attempts = 0
-                state.is_notified = False
             elif status == "unhealthy":
                 state.consecutive_failures += 1
 
@@ -210,19 +218,11 @@ async def _do_check_host_health(host_id: int) -> None:
                         logger.exception(f"Failed to restart container {cont.name}")
 
                 # Notification Logic
-                if (
+                should_notify = (
                     n_to_ntfy > 0
                     and state.consecutive_failures >= n_to_ntfy
                     and not state.is_notified
-                ):
-                    notifications_batch.append(
-                        {
-                            "container": cont,
-                            "status": "unhealthy",
-                        }
-                    )
-                    state.is_notified = True
-                    notified = True
+                )
 
             # Save history
             history = ContainerHealthHistory(
@@ -230,14 +230,31 @@ async def _do_check_host_health(host_id: int) -> None:
                 container_id=db_c.id,
                 status=status,
                 restarted=restarted,
-                notified=notified,
+                notified=False,
             )
             session.add(history)
 
             await session.commit()
 
-    if notifications_batch:
-        await _send_health_notifications(host.name, notifications_batch)
+            if should_notify:
+                pending.append(
+                    _PendingNotification(
+                        item={"container": cont, "status": status},
+                        state=state,
+                        history=history,
+                    )
+                )
+
+    if not pending:
+        return
+    # The latch follows the delivery, so the next run retries a lost message.
+    if await _send_health_notifications(host.name, [p.item for p in pending]):
+        async with async_session_maker() as session:
+            for p in pending:
+                session.add_all([p.state, p.history])
+                p.state.is_notified = p.item["status"] == "unhealthy"
+                p.history.notified = True
+            await session.commit()
 
 
 def _health_monitor_int_setting(key: ESettingKey, default: str) -> int:
@@ -272,10 +289,17 @@ async def _reset_stopped_container_health_state(container_id: int) -> None:
 
 async def _send_health_notifications(
     host_name: str, batch: list[HealthMonitorNotificationBatchItem]
-) -> None:
+) -> bool:
+    """
+    Send one message to every notification URL.
+    :returns: False when nothing was delivered and the message should be retried.
+        One delivered URL is enough: a retry would repeat the message there.
+    """
     template_str = SettingsStorage.get(ESettingKey.HEALTH_MONITOR_NTFY_BODY_TMPL)
-    if not template_str:
-        return
+    urls = SettingsStorage.get(ESettingKey.NOTIFICATION_URLS)
+    urls_list = [line.strip() for line in str(urls or "").splitlines() if line.strip()]
+    if not template_str or not urls_list:
+        return True
 
     try:
         jinja2_env: Final = SandboxedEnvironment(
@@ -285,12 +309,15 @@ async def _send_health_notifications(
         )
         _template = jinja2_env.from_string(template_str)
         body: str = str(_template.render(groups={host_name: batch}))
-        urls = SettingsStorage.get(ESettingKey.NOTIFICATION_URLS)
-        if urls:
-            urls_list = [
-                line.strip() for line in str(urls).splitlines() if line.strip()
-            ]
-            if urls_list:
-                await send_notification("Health Monitor Alert", body, urls=urls_list)
     except Exception:
-        logger.exception("Failed to render and send health notification")
+        logger.exception("Failed to render health notification")
+        return False
+
+    delivered = False
+    for url in urls_list:
+        try:
+            await send_notification("Health Monitor Alert", body, urls=[url])
+            delivered = True
+        except Exception:
+            logger.exception("Failed to send health notification")
+    return delivered
