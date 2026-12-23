@@ -28,6 +28,7 @@ Automatic updates are disabled by default.
 - [Check and update](./docs/CHECK_AND_UPDATE.md)
 - [Healthcheck monitoring](./docs/HEALTHCHECK_MONITOR.md)
 - [Screenshots](./docs/SCREENSHOTS.md)
+- [Building on GitLab](./docs/GITLAB.md)
 - [Contributing](./docs/CONTRIBUTING.md)
 - [Security](./docs/SECURITY.md)
 

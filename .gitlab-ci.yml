@@ -1,0 +1,44 @@
+# Builds the app and agent images when the default branch is pushed or mirrored
+# to GitLab, and stores them in the project's container registry.
+# Setup: docs/GITLAB.md
+workflow:
+  rules:
+    - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+build:
+  image: docker:29
+  services:
+    - docker:29-dind
+  variables:
+    DOCKER_TLS_CERTDIR: /certs
+  interruptible: true
+  timeout: 45m
+  retry:
+    max: 1
+    when: runner_system_failure
+  parallel:
+    matrix:
+      - COMPONENT: app
+        IMAGE: $CI_REGISTRY_IMAGE
+      - COMPONENT: agent
+        IMAGE: $CI_REGISTRY_IMAGE/agent
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+  script:
+    # Released version plus the commit. The app compares it with the upstream
+    # releases, so it has to stay a valid version.
+    - RELEASE=$(sed -nE 's/^version = "(.*)"$/v\1/p' pyproject.toml)
+    - test -n "$RELEASE"
+    - >-
+      docker build
+      --file "Dockerfile.$COMPONENT"
+      --build-arg "VERSION=$RELEASE+$CI_COMMIT_SHORT_SHA"
+      --label dev.quenary.tugtainer.protected=true
+      --label "org.opencontainers.image.version=$RELEASE+$CI_COMMIT_SHORT_SHA"
+      --label "org.opencontainers.image.revision=$CI_COMMIT_SHA"
+      --label "org.opencontainers.image.source=$CI_PROJECT_URL"
+      --tag "$IMAGE:$CI_COMMIT_SHORT_SHA"
+      --tag "$IMAGE:latest"
+      .
+    - docker push "$IMAGE:$CI_COMMIT_SHORT_SHA"
+    - docker push "$IMAGE:latest"
