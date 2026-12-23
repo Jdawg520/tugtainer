@@ -1,12 +1,16 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
+from secrets import token_hex
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from fastapi import HTTPException
+from cachetools import TTLCache
+from fastapi import HTTPException, Response
 from pydantic import ValidationError
 
 from backend.config import Config
-from backend.const import SETUP_CODE_TTL_MIN
+from backend.const import LOGIN_LOCKOUT_SEC, LOGIN_MAX_FAILURES, SETUP_CODE_TTL_MIN
 from backend.modules.auth.auth_schemas import PasswordSetRequestBody
 from backend.modules.auth.providers.auth_password_provider import AuthPasswordProvider
 
@@ -149,3 +153,67 @@ def test_long_password_hashed_by_older_bcrypt_stays_valid(provider):
     stored = provider._get_password_hash("x" * 72)
     assert provider._verify_password("x" * 80, stored)
     assert not provider._verify_password("x" * 71, stored)
+
+
+def _login_request(password: str, address: str = "10.0.0.1") -> MagicMock:
+    request = MagicMock()
+    request.json = AsyncMock(return_value={"password": password})
+    # The client controls X-Forwarded-For, so it must not affect the limit
+    request.headers = {"x-real-ip": address, "x-forwarded-for": token_hex(4)}
+    return request
+
+
+async def _login_status(
+    provider: AuthPasswordProvider, password: str, address: str = "10.0.0.1"
+) -> int:
+    try:
+        response = await provider.login(_login_request(password, address), Response())
+    except HTTPException as e:
+        return e.status_code
+    return response.status_code
+
+
+@pytest.fixture
+def fast_verify(provider, monkeypatch):
+    provider._write_password_hash("hash")
+    monkeypatch.setattr(
+        provider, "_verify_password", lambda plain, _hashed: plain == PASSWORD
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("fast_verify")
+async def test_login_locks_address_after_failures(provider):
+    # Parallel attempts must not pass the limit either
+    results = await asyncio.gather(
+        *(_login_status(provider, "wrong") for _ in range(LOGIN_MAX_FAILURES + 3))
+    )
+
+    assert results == [401] * LOGIN_MAX_FAILURES + [429] * 3
+    assert await _login_status(provider, PASSWORD) == 429
+    assert await _login_status(provider, PASSWORD, "10.0.0.2") == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("fast_verify")
+async def test_login_success_resets_failures(provider):
+    for _ in range(2):
+        for _ in range(LOGIN_MAX_FAILURES - 1):
+            assert await _login_status(provider, "wrong") == 401
+        assert await _login_status(provider, PASSWORD) == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("fast_verify")
+async def test_login_lockout_expires_despite_retries(provider):
+    clock = SimpleNamespace(now=0.0)
+    provider._login_limiter._failures = TTLCache(
+        maxsize=10, ttl=LOGIN_LOCKOUT_SEC, timer=lambda: clock.now
+    )
+    for _ in range(LOGIN_MAX_FAILURES):
+        await _login_status(provider, "wrong")
+
+    clock.now = LOGIN_LOCKOUT_SEC - 1
+    assert await _login_status(provider, PASSWORD) == 429
+    clock.now = LOGIN_LOCKOUT_SEC + 1
+    assert await _login_status(provider, PASSWORD) == 200

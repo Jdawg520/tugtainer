@@ -15,6 +15,7 @@ from backend.const import SETUP_CODE_TTL_MIN
 
 from ..auth_schemas import PasswordSetRequestBody
 from ..auth_validators import PASSWORD_MAX_BYTES
+from ..login_limiter import LoginLimiter
 from .auth_provider import AuthProvider
 
 logger = logging.getLogger("auth_password")
@@ -26,6 +27,7 @@ class AuthPasswordProvider(AuthProvider):
         self._setup_code_expires_at: datetime | None = None
         self._setup_code_issued = False
         self._setup_lock = threading.Lock()
+        self._login_limiter = LoginLimiter()
 
     def issue_setup_code(self) -> None:
         """
@@ -79,13 +81,18 @@ class AuthPasswordProvider(AuthProvider):
                 detail="Password not set",
             )
 
+        # No await from here to the recorded result, so parallel attempts
+        # cannot pass the limit.
+        self._login_limiter.raise_if_locked(request)
         if not isinstance(password, str) or not self._verify_password(
             password, stored_password_hash
         ):
+            self._login_limiter.add_failure(request)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid password",
             )
+        self._login_limiter.reset(request)
 
         access_token: str = self._create_token(
             data={
