@@ -65,6 +65,9 @@ async def change_system_settings(
     data: list[SettingsPatchRequestItem],
     session: AsyncSession = Depends(get_async_session),
 ):
+    # Check every item before any assignment: a flush updates SettingsStorage,
+    # and a later rejection would not revert it.
+    settings: list[tuple[SettingModel, str]] = []
     for s in data:
         stmt = select(SettingModel).where(SettingModel.key == s.key).limit(1)
         result = await session.execute(stmt)
@@ -80,7 +83,10 @@ async def change_system_settings(
         if s.key == ESettingKey.NOTIFICATION_URLS:
             await validate_notification_urls_against_ssrf(cast(str, s.value))
 
-        setting.value = str(s.value)
+        settings.append((setting, str(s.value)))
+
+    for setting, value in settings:
+        setting.value = value
 
     await session.commit()
 
