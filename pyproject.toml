@@ -73,15 +73,13 @@ output_format = "md"
 [tool.semantic_release.changelog]
 # Recommended patterns for conventional commits parser that is scope aware
 exclude_commit_patterns = [
-    '''chore(?:\([^)]*?\))?: .+''',
-    '''ci(?:\([^)]*?\))?: .+''',
-    '''refactor(?:\([^)]*?\))?: .+''',
-    '''style(?:\([^)]*?\))?: .+''',
-    '''test(?:\([^)]*?\))?: .+''',
-    '''build\((?!deps\): .+)''',
+    '''chore\(release\): .+''',
     '''Initial [Cc]ommit.*''',
 ]
-mode = "init"
+# Add new releases above the existing ones instead of rebuilding the file from
+# tags, which a fork does not have.
+mode = "update"
+insertion_flag = "<!-- version list -->"
 
 [tool.ruff]
 target-version = "py313"
