@@ -2,6 +2,64 @@
 
 <!-- version list -->
 
+## v2.2.0 (2026-12-24)
+
+### Bug Fixes
+
+- **backend**: Apply no settings when a change is rejected
+  ([`067d214`](https://github.com/Jdawg520/tugtainer/commit/067d214ae4a7c2e95e36873c87d79a7f707ecfe6))
+
+- **backend**: Count failed health restarts as attempts
+  ([`98f4f49`](https://github.com/Jdawg520/tugtainer/commit/98f4f49adb49085a67ff042ba13e77f7e2b866f2))
+
+- **backend**: Handle passwords over the bcrypt limit
+  ([`8c81376`](https://github.com/Jdawg520/tugtainer/commit/8c813769336816d60bfdd2f0eb02cf901a8a082a))
+
+- **backend**: Keep update count working when a host is unreachable
+  ([`071a7f9`](https://github.com/Jdawg520/tugtainer/commit/071a7f9c44b7e3413cbfed879adce8ebd8fa18fc))
+
+- **backend**: Reject a taken host name on update
+  ([`aa1dcb7`](https://github.com/Jdawg520/tugtainer/commit/aa1dcb7c609a118a26428fda598c286f79d41a6d))
+
+- **backend**: Retry lost health alerts and pause the monitor during updates
+  ([`8eb38cc`](https://github.com/Jdawg520/tugtainer/commit/8eb38cc1a5aa2122e3db5852d1e7add7f91a4e37))
+
+- **backend**: Validate container before storing its settings
+  ([`0182123`](https://github.com/Jdawg520/tugtainer/commit/01821232dd2a1f54e41edfc8b3ce560a586b9110))
+
+### Code Style
+
+- Restore line endings of the release workflow
+  ([`e087be5`](https://github.com/Jdawg520/tugtainer/commit/e087be5850b85096a9805345dccfe956935c01ac))
+
+### Continuous Integration
+
+- Build the images on GitLab
+  ([`5ac7201`](https://github.com/Jdawg520/tugtainer/commit/5ac7201c539ecbd918dd834ac1db6c640d039a78))
+
+- Release a new version on every push to main
+  ([`4f059c0`](https://github.com/Jdawg520/tugtainer/commit/4f059c0b7f8c43118ec35979561d3a5d4b295b3f))
+
+### Features
+
+- Roll a container back to its previous image
+  ([`66175e1`](https://github.com/Jdawg520/tugtainer/commit/66175e197ef166af7b007f8dd6dba15658054827))
+
+- **backend**: Include Swarm services in the update count
+  ([`f432a51`](https://github.com/Jdawg520/tugtainer/commit/f432a51b90f35a972de8cca90831c9f1bad9a45a))
+
+- **backend**: Limit failed password logins
+  ([`378e136`](https://github.com/Jdawg520/tugtainer/commit/378e136347b7c21d8f3cdecc6a2a06e21caf0b11))
+
+- **frontend**: List container versions in the table
+  ([`5e66ca1`](https://github.com/Jdawg520/tugtainer/commit/5e66ca1d507c6908c9e3a09440115a4ad9c893f4))
+
+### Refactoring
+
+- **frontend**: Keep English as the only language
+  ([`96f6d25`](https://github.com/Jdawg520/tugtainer/commit/96f6d2581ad1516befc6ca4347151dbae2551bb8))
+
+
 ## v2.1.2 (2026-12-20)
 
 ### Bug Fixes
